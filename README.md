@@ -11,6 +11,24 @@ During an incident, engineers can lose valuable time repeating those checks, int
 
 The goal is not to replace an engineer. It is to reduce repetitive first-pass work, make the evidence easier to interpret, and give the next person a consistent incident handoff.
 
+## Azure validation
+
+Network Incident Pack was tested against a deployed Azure Ubuntu VM from an external macOS client, covering a listening HTTP service, a port with no listener, and an NSG-blocked port. In the ARM-enriched incident run, the tool classified the incident as **DEGRADED**, with reachability **HEALTHY**, and retrieved VM, NIC, VNet, subnet, and NSG metadata through the Azure Resource Manager (ARM) API.
+
+The lab intentionally created different conditions:
+
+| Test | Result |
+| --- | --- |
+| TCP/8080 | service reachable |
+| TCP/8081 | no listening service |
+| TCP/8443 | blocked by Azure NSG |
+| ICMP | failed |
+| traceroute | destination not reached |
+
+The main Incident Pack run checked TCP/8080 and TCP/8443. TCP/8080 connected, while TCP/8443 timed out. Ping failed and traceroute did not reach the VM; successful Layer 4 communication on TCP/8080 supported the **HEALTHY** reachability decision. The separate 8081 test had no listener; the external client timed out even though guest packet capture recorded a TCP reset.
+
+See [Azure Live Validation Evidence](examples/azure_validation.md) for sanitized results and the exact test boundaries.
+
 ## Live demo
 
 The repository includes a [live local sandbox](lab/live_demo.py) that creates real socket and DNS conditions and sends them through the normal Incident Pack workflow.
@@ -55,24 +73,6 @@ The core troubleshooting workflow does not depend on NetBox, Azure, or ServiceNo
 ### Add cloud context without replacing network evidence
 
 Cloud incidents can involve both packet-path behavior and cloud control-plane configuration. Azure enrichment adds VM, NIC, IP, VNet, subnet, NSG, provisioning, and power-state context while the actual network tests remain the evidence of what the client observed.
-
-## Azure validation
-
-Network Incident Pack was tested against a deployed Azure Ubuntu VM from an external macOS client, covering a listening HTTP service, a port with no listener, and an NSG-blocked port. In the ARM-enriched incident run, the tool classified the incident as **DEGRADED**, with reachability **HEALTHY**, and retrieved VM, NIC, VNet, subnet, and NSG metadata through the Azure Resource Manager (ARM) API.
-
-The lab intentionally created different conditions:
-
-| Test | Result |
-| --- | --- |
-| TCP/8080 | service reachable |
-| TCP/8081 | no listening service |
-| TCP/8443 | blocked by Azure NSG |
-| ICMP | failed |
-| traceroute | destination not reached |
-
-The main Incident Pack run checked TCP/8080 and TCP/8443. TCP/8080 connected, while TCP/8443 timed out. Ping failed and traceroute did not reach the VM; successful Layer 4 communication on TCP/8080 supported the **HEALTHY** reachability decision. The separate 8081 test had no listener; the external client timed out even though guest packet capture recorded a TCP reset.
-
-See [Azure Live Validation Evidence](examples/azure_validation.md) for sanitized results and the exact test boundaries.
 
 ## How an incident run works
 
