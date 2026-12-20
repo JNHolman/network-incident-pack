@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import socket
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, ThreadPoolExecutor
 from typing import Callable, Dict, List, Optional, Sequence
 
 logger = logging.getLogger(__name__)
@@ -113,6 +113,7 @@ def run_tcp_checks(
     retry_delay: float = 0.2,
     max_workers: int = 4,
     progress_callback: Optional[TcpProgressCallback] = None,
+    executor: Optional[Executor] = None,
 ) -> List[Dict[str, object]]:
     """Run independent TCP checks concurrently while preserving input port order."""
     if max_workers < 1:
@@ -133,6 +134,9 @@ def run_tcp_checks(
         if progress_callback is not None:
             progress_callback("completed", port, result)
         return result
+
+    if executor is not None:
+        return list(executor.map(check_port, ports))
 
     worker_count = min(max_workers, len(ports))
     with ThreadPoolExecutor(

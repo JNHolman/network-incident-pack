@@ -122,6 +122,14 @@ The report records `updated` when ServiceNow confirms the incident and `failed` 
 
 A TCP connection refusal is different: the remote side already answered. Retrying it immediately usually adds delay without changing the meaning of the evidence, so it is recorded as a service failure rather than treated like a transient timeout.
 
+### Optional IOS-XE collection
+
+The application uses one resolved target for host diagnostics and optional device collection. With multiple workers the built-in host, TCP and SSH tasks share a single bounded pool. The device task owns one SSH session and reads commands sequentially. Single-worker runs and custom host collectors run serially. Mock runs skip SSH before loading credentials or Netmiko.
+
+The per-command timeout defaults to 15 seconds (maximum 60) and the device budget defaults to 60 seconds (maximum 180). Set them with `--iosxe-timeout` and `--iosxe-budget`. These bounds control SSH operations and scheduling. They cannot forcibly interrupt every operating-system or driver call. Each command is limited to 2 MiB and 10,000 records.
+
+The optional schema v2 `device_evidence` object holds interfaces, default-table IPv4 paths and BGP neighbors. Host health and collection counts keep their existing meaning. A denied or unparseable command leaves other observations available. A lost session or read timeout stops further commands. An explicitly unconfigured BGP process is a valid observation. Cumulative interface errors do not establish an active fault. A BGP peer with zero received prefixes can still be established.
+
 ### Raw plus structured evidence
 
 The parser output gives the application stable fields to reason about. The raw command output gives the engineer the original evidence.
@@ -138,7 +146,7 @@ Release ZIPs are built from the tracked Git tree instead of copying the maintain
 
 ## Scope
 
-Network Incident Pack is intentionally focused on host-side network and infrastructure incident triage.
+Network Incident Pack focuses on host-side incident triage with optional read-only IOS-XE observations.
 
 It is not intended to become:
 

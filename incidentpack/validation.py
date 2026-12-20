@@ -53,6 +53,15 @@ def validate_timeout(value: int) -> None:
         )
 
 
+def validate_iosxe_timeouts(command_timeout: int, budget: int) -> None:
+    for flag, value, maximum in (
+        ("--iosxe-timeout", command_timeout, 60),
+        ("--iosxe-budget", budget, 180),
+    ):
+        if type(value) is not int or not 1 <= value <= maximum:
+            raise ValueError(f"{flag} must be an integer between 1 and {maximum} seconds.")
+
+
 def validate_workers(value: int) -> None:
     """Validate bounded concurrency for one collection run."""
     if value < 1:

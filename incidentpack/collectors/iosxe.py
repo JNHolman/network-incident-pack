@@ -17,7 +17,7 @@ from time import monotonic
 from typing import Any, Iterator
 
 from incidentpack.parsers.iosxe import parse_bgp, parse_interfaces, parse_routes
-from incidentpack.validation import validate_host
+from incidentpack.validation import validate_host, validate_iosxe_timeouts
 
 _COMMANDS = (
     ("interfaces", "show interfaces", parse_interfaces),
@@ -27,7 +27,10 @@ _COMMANDS = (
 # IOS driver setup changes only this terminal's display. No configuration or enable.
 _ALLOWED_WRITES = {"", "terminal width 511", "terminal length 0", *(cmd for _, cmd, _ in _COMMANDS)}
 _MAX_BYTES = 2 * 1024 * 1024
-_MAX_ROWS = 10000
+DEFAULT_COMMAND_TIMEOUT = 15
+DEFAULT_BUDGET = 60
+MAX_ROWS = 10000
+COMMANDS = tuple((name, command) for name, command, _ in _COMMANDS)
 
 
 class _CollectionError(Exception):
@@ -190,16 +193,13 @@ def _parse_section(name, parser, output):
         items = parser(output)
     except ValueError:
         return "failed", "parse_error", []
-    if len(items) > _MAX_ROWS:
+    if len(items) > MAX_ROWS:
         return "failed", "output_limit", []
     return "success", None, items
 
 
-def collect_iosxe(
-    host: str, *, mock: bool, command_timeout: int = 15, budget: int = 60
-) -> dict[str, Any]:
-    """Collect normalized evidence only. One session, no retries, no raw output."""
-    started = monotonic()
+def empty_iosxe_report(*, status: str, error_type: str) -> dict[str, Any]:
+    """Build a report when no command could run, without loading SSH dependencies."""
     report: dict[str, Any] = {"platform": "cisco_iosxe", "transport": "ssh"}
     for name, command, _ in _COMMANDS:
         report[name] = {
@@ -209,13 +209,24 @@ def collect_iosxe(
             "duration_ms": 0,
             "items": [],
         }
+    return {**report, "status": status, "error_type": error_type, "duration_ms": 0}
+
+
+def collect_iosxe(
+    host: str,
+    *,
+    mock: bool,
+    command_timeout: int = DEFAULT_COMMAND_TIMEOUT,
+    budget: int = DEFAULT_BUDGET,
+) -> dict[str, Any]:
+    """Collect normalized evidence only. One session, no retries, no raw output."""
+    started = monotonic()
+    report = empty_iosxe_report(status="skipped", error_type="mock_mode")
     if mock is not False:
-        return {**report, "status": "skipped", "error_type": "mock_mode", "duration_ms": 0}
+        return report
 
     host = validate_host(host, "IOS-XE host")
-    for value, maximum in ((command_timeout, 60), (budget, 180)):
-        if type(value) is not int or not 1 <= value <= maximum:
-            raise ValueError(f"IOS-XE timeout must be an integer between 1 and {maximum}")
+    validate_iosxe_timeouts(command_timeout, budget)
 
     deadline = started + budget
     active = None

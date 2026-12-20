@@ -107,6 +107,23 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help=f"Maximum TCP attempts for transient failures (default: {DEFAULT_TCP_ATTEMPTS}; max: {MAX_TCP_ATTEMPTS})",
     )
     parser.add_argument(
+        "--iosxe",
+        action="store_true",
+        help="Collect read-only Cisco IOS-XE evidence over SSH from the resolved target (skipped in mock mode)",
+    )
+    parser.add_argument(
+        "--iosxe-timeout",
+        type=int,
+        metavar="SECONDS",
+        help="IOS-XE per-command timeout (default 15, maximum 60)",
+    )
+    parser.add_argument(
+        "--iosxe-budget",
+        type=int,
+        metavar="SECONDS",
+        help="IOS-XE collection budget (default 60, maximum 180)",
+    )
+    parser.add_argument(
         "--servicenow-update",
         metavar="INCIDENT",
         help="Append the generated Markdown to an existing ServiceNow incident as work notes",
@@ -146,6 +163,9 @@ def _request_from_args(args: argparse.Namespace) -> IncidentPackRequest:
         tcp_attempts=args.tcp_attempts,
         servicenow_update=args.servicenow_update,
         azure_vm_resource_id=args.azure_vm_resource_id,
+        iosxe=args.iosxe,
+        iosxe_timeout=args.iosxe_timeout,
+        iosxe_budget=args.iosxe_budget,
     )
 
 
@@ -173,5 +193,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"Status: {status} | Reachability: {reachability}")
     for finding in health.get("findings", []):
         print(f"- {finding}")
+    if args.iosxe:
+        device = result.evidence["device_evidence"]
+        print(f"IOS-XE collection: {device['status'].upper()}")
+        if device["error_type"]:
+            print(f"- {device['error_type']}")
+        if device["error_type"] == "dependency_missing":
+            print('Install the Cisco extra with python -m pip install -e ".[cisco]"')
+        for section in ("interfaces", "routes", "bgp"):
+            if device[section]["error_type"]:
+                print(f"- {section}: {device[section]['error_type']}")
     print(f"Wrote:\n- {result.output_paths['json']}\n- {result.output_paths['md']}")
     return result.exit_code

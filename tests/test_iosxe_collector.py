@@ -108,7 +108,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_empty_output_and_row_limit(self):
         self.assertEqual(self.collect(["", "", ""])["status"], "failed")
-        with mock.patch.object(iosxe, "_MAX_ROWS", 1):
+        with mock.patch.object(iosxe, "MAX_ROWS", 1):
             result = self.collect(OUTPUTS)
         self.assertEqual(result["interfaces"]["error_type"], "output_limit")
         self.assertEqual(result["interfaces"]["items"], [])
@@ -282,8 +282,11 @@ class IsolationTests(unittest.TestCase):
 
         def builder(**kwargs):
             evidence = mock_evidence(**kwargs)
-            # Simulate future local evidence without wiring the collector into the app.
-            evidence["device_evidence"] = {"raw": OUTPUTS[0]}
+            # A custom builder can add local-only data to an otherwise valid envelope.
+            evidence["device_evidence"] = iosxe.empty_iosxe_report(
+                status="skipped", error_type="mock_mode"
+            )
+            evidence["device_evidence"]["raw"] = OUTPUTS[0]
             return evidence
 
         with (

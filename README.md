@@ -126,6 +126,14 @@ python -m lab.live_demo --scenario service-refused --out-dir ./lab-output
 
 Run the full local validation matrix by omitting `--scenario`.
 
+## Optional Cisco IOS-XE diagnostics
+
+To preview the CLI without SSH or Netmiko, run `incident-pack --target 192.0.2.10 --mock --iosxe --non-interactive`. The device section will show `skipped`. Mock mode does not simulate a successful device login.
+
+For an authorized device, install `python -m pip install -e ".[cisco]"` and follow the [credential and host-key requirements](SECURITY.md#cisco-ios-xe). Add `--iosxe` to a direct, inventory or NetBox run. The resolved target must be the intended SSH endpoint. Python callers can set `IncidentPackRequest(iosxe=True, ...)`.
+
+The collector runs `show interfaces`, `show ip route` and `show ip bgp summary`. JSON includes normalized device records. Markdown and ServiceNow notes summarize device status and counts. An incomplete device run returns exit code 1 and preserves host reports. Invalid options return 2. See [collection limits and interpretation](docs/ENGINEERING.md#optional-ios-xe-collection).
+
 ## Documentation
 
 - [Engineering and Architecture](docs/ENGINEERING.md)
