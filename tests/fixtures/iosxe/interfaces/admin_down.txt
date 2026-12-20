@@ -1,0 +1,5 @@
+GigabitEthernet0/0/1 is administratively down, line protocol is down
+  Hardware is ISR4331-3x1GE
+  Auto-duplex, Auto-speed, media type is RJ45
+GigabitEthernet0/0/2 is down, line protocol is down (notconnect)
+  Hardware is ISR4331-3x1GE

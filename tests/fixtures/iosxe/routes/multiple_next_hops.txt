@@ -1,0 +1,6 @@
+Gateway of last resort is not set
+
+O IA  198.51.100.0/24
+          [110/20] via 192.0.2.2, 00:02:01, GigabitEthernet1
+          [110/20] via 192.0.2.3, 00:02:01, GigabitEthernet2
+B     203.0.113.0/24 [20/0] via 192.0.2.4, 1d02h
