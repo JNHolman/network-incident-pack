@@ -138,6 +138,7 @@ The collector runs `show interfaces`, `show ip route` and `show ip bgp summary`.
 
 - [Engineering and Architecture](docs/ENGINEERING.md)
 - [Validation](docs/VALIDATION.md)
+- [IOS-XE lab validation plan](docs/IOSXE_LAB.md)
 - [Security](SECURITY.md)
 
 ## License

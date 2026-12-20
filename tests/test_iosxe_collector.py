@@ -179,11 +179,19 @@ class DriverTests(unittest.TestCase):
         self.connect.assert_not_called()
 
     def test_authentication_and_host_key_failures_close_without_retry(self):
-        from paramiko import AuthenticationException, RejectPolicy, SSHException
+        from paramiko import (
+            AuthenticationException,
+            BadHostKeyException,
+            RejectPolicy,
+            SSHException,
+        )
 
+        changed_key = mock.Mock()
+        changed_key.get_base64.return_value = "PRIVATE-KEY-MARKER"
         for error, code in (
             (AuthenticationException("PRIVATE"), "authentication_failed"),
             (SSHException("Server 'test' not found in known_hosts"), "host_key_rejected"),
+            (BadHostKeyException(HOST, changed_key, mock.Mock()), "host_key_rejected"),
         ):
             with (
                 mock.patch("paramiko.SSHClient.connect", autospec=True, side_effect=error) as call,

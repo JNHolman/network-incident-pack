@@ -97,6 +97,17 @@ That distinction is intentional: the repository does not claim live validation t
 
 ## Integration validation
 
+### Cisco IOS-XE
+
+The CI matrix pairs Python 3.10, 3.11 and 3.12 with two clean installation profiles. Both run the full test suite and verify that the installed CLI produces a skipped device section with `--iosxe --mock`.
+
+| Profile | Dependency check | Coverage |
+| --- | --- | --- |
+| Base | `python -m pip install -e .` leaves Netmiko absent | Host diagnostics, loopback demo, fixture parsing, mock isolation, missing-extra behavior and partial reports |
+| Cisco | `python -m pip install -e ".[cisco]"` makes the IOS driver importable | The same unit and CLI suite plus driver-specific tests using simulated SSH, including key rejection and read timeouts |
+
+The [IOS-XE lab validation plan](IOSXE_LAB.md) describes how to reproduce the offline checks and what evidence a future authorized device run must collect. No live IOS-XE compatibility claim follows from the fixture results.
+
 ### NetBox
 
 The read-only integration is covered by HTTP contract tests and target-resolution tests. The repository does not claim validation against a production organization's NetBox environment.

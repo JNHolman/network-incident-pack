@@ -9,6 +9,7 @@ import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+from importlib.util import find_spec
 from pathlib import Path
 from unittest import mock
 
@@ -135,6 +136,48 @@ class IOSXEIntegrationTests(unittest.TestCase):
         self.assertIn("command_timeout", stdout)
         self.assertNotIn("PRIVATE", json.dumps(data) + markdown + stdout)
         self.session.return_value.__exit__.assert_called_once()
+
+    @unittest.skipUnless(find_spec("netmiko"), "requires the optional cisco extra")
+    def test_driver_read_timeout_preserves_host_and_limits_ticket_details(self):
+        from netmiko.cisco.cisco_ios import CiscoIosSSH
+        from netmiko.exceptions import ReadTimeout
+
+        ticket = self.patch("incidentpack.application.ServiceNowClient").return_value
+        ticket.add_work_notes.return_value.number = "INC123"
+        env = {
+            "IOSXE_USERNAME": "test",
+            "IOSXE_PASSWORD": "PRIVATE-PASSWORD",
+            "SERVICENOW_URL": "https://example.test",
+            "SERVICENOW_USER": "user",
+            "SERVICENOW_PASSWORD": "test",
+        }
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(iosxe, "_session", self.real_session),
+            mock.patch.object(CiscoIosSSH, "establish_connection"),
+            mock.patch.object(CiscoIosSSH, "session_preparation"),
+            mock.patch.object(
+                CiscoIosSSH,
+                "send_command",
+                side_effect=[self.outputs[0], ReadTimeout("PRIVATE-PROMPT")],
+            ) as send,
+        ):
+            data, markdown, stdout = self.cli(
+                "--iosxe", "--servicenow-update", "INC123", expected=1
+            )
+        self.assertEqual(
+            [call.args[0] for call in send.call_args_list], ["show interfaces", "show ip route"]
+        )
+        device = data["device_evidence"]
+        self.assertEqual(device["status"], "partial")
+        self.assertEqual(device["routes"]["error_type"], "command_timeout")
+        self.assertEqual(device["bgp"]["status"], "skipped")
+        self.assertEqual(data["health"]["status"], "healthy")
+        ticket.add_work_notes.assert_called_once()
+        notes = ticket.add_work_notes.call_args.args[1]
+        self.assertIn("IPv4 routes: command_timeout", notes)
+        self.assertNotIn("TenGigabitEthernet1", notes)
+        self.assertNotIn("PRIVATE", notes + markdown + stdout + json.dumps(data))
 
     def test_missing_extra_preserves_live_host_report(self):
         with (
