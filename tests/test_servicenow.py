@@ -1,14 +1,61 @@
 import unittest
 from unittest import mock
 
+import requests
+
+from incidentpack.integrations.http import JsonApiClient
 from incidentpack.integrations.servicenow import (
     ServiceNowClient,
+    ServiceNowDeliveryUncertain,
     ServiceNowError,
     ServiceNowSettings,
 )
 
 
 class ServiceNowTests(unittest.TestCase):
+    def test_lookup_retries_but_uncertain_append_is_never_repeated(self):
+        lookup = mock.Mock(status_code=200)
+        lookup.json.return_value = {"result": [{"sys_id": "abc123", "number": "INC123"}]}
+        invalid_json = mock.Mock(status_code=200)
+        invalid_json.json.side_effect = ValueError("bad JSON")
+        for outcome in (
+            requests.ReadTimeout("timeout"),
+            requests.ConnectionError("connection lost"),
+            *(mock.Mock(status_code=code, text="busy") for code in (408, 429, 500, 502, 503, 504)),
+            invalid_json,
+            mock.Mock(status_code=200, **{"json.return_value": {}}),
+            mock.Mock(status_code=200, **{"json.return_value": {"result": {"sys_id": "other"}}}),
+        ):
+            with self.subTest(outcome=outcome):
+                session = mock.Mock()
+                session.request.side_effect = [requests.Timeout(), lookup, outcome]
+                sleep = mock.Mock()
+                client = ServiceNowClient(
+                    ServiceNowSettings("https://example.test", "user", "secret"),
+                    http=JsonApiClient(session=session, sleep=sleep),
+                )
+                with self.assertRaisesRegex(ServiceNowDeliveryUncertain, "before retrying"):
+                    client.add_work_notes("INC123", "evidence")
+                self.assertEqual(
+                    [call.args[0] for call in session.request.call_args_list],
+                    ["GET", "GET", "PATCH"],
+                )
+                sleep.assert_called_once()
+
+    def test_rejected_append_is_a_definite_failure(self):
+        session = mock.Mock()
+        lookup = mock.Mock(status_code=200)
+        lookup.json.return_value = {"result": [{"sys_id": "abc123"}]}
+        session.request.side_effect = [lookup, mock.Mock(status_code=403, text="denied")]
+        client = ServiceNowClient(
+            ServiceNowSettings("https://example.test", "user", "secret"),
+            http=JsonApiClient(session=session),
+        )
+        with self.assertRaisesRegex(ServiceNowError, "HTTP 403") as caught:
+            client.add_work_notes("INC123", "evidence")
+        self.assertNotIsInstance(caught.exception, ServiceNowDeliveryUncertain)
+        self.assertEqual(session.request.call_count, 2)
+
     def test_settings_require_environment_credentials(self):
         with self.assertRaisesRegex(ServiceNowError, "SERVICENOW_PASSWORD"):
             ServiceNowSettings.from_env(

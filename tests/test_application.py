@@ -6,12 +6,68 @@ from pathlib import Path
 from unittest import mock
 
 from incidentpack.application import IncidentPackRequest, run_incident_pack
-from incidentpack.integrations.azure import AzureNicContext, AzureVmContext
+from incidentpack.integrations.azure import AzureError, AzureNicContext, AzureVmContext
 from incidentpack.integrations.netbox import NetBoxDevice
-from incidentpack.integrations.servicenow import ServiceNowError
+from incidentpack.integrations.servicenow import ServiceNowDeliveryUncertain, ServiceNowError
+from incidentpack.reporting import ReportValidationError
 
 
 class ApplicationServiceTests(unittest.TestCase):
+    def test_azure_data_is_checked_before_servicenow_and_uncertainty_is_persisted(self):
+        env = {
+            "AZURE_ACCESS_TOKEN": "test",
+            "SERVICENOW_URL": "https://example.test",
+            "SERVICENOW_USER": "api-user",
+            "SERVICENOW_PASSWORD": "test",
+        }
+        azure = mock.Mock()
+        context = azure.get_vm_context.return_value
+        context.name = "test-vm"
+        ticket = mock.Mock()
+        ticket.add_work_notes.side_effect = ServiceNowDeliveryUncertain("timeout")
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.dict(os.environ, env):
+            request = IncidentPackRequest(
+                target="localhost",
+                mock=True,
+                out_dir=tmpdir,
+                azure_vm_resource_id="vm",
+                servicenow_update="INC123",
+            )
+
+            def run():
+                return run_incident_pack(
+                    request,
+                    azure_client_factory=lambda _: azure,
+                    servicenow_client_factory=lambda _: ticket,
+                )
+
+            context.to_report.return_value = {"token": "forbidden"}
+            with self.assertRaises(ReportValidationError):
+                run()
+            ticket.add_work_notes.assert_not_called()
+
+            context.to_report.return_value = {"name": "test-vm", "vm_size": "token=synthetic"}
+            for failure in (None, AzureError("token=synthetic")):
+                with self.subTest(failure=failure), self.assertLogs(
+                    "incidentpack.application", level="ERROR"
+                ) as logs:
+                    azure.get_vm_context.side_effect = failure
+                    ticket.reset_mock()
+                    result = run()
+                    ticket.add_work_notes.assert_called_once()
+                    notes = ticket.add_work_notes.call_args.args[1]
+                    self.assertIn("[REDACTED]", notes)
+                    self.assertNotIn("synthetic", notes)
+                    self.assertEqual(result.exit_code, 1)
+                    payload = json.loads(Path(result.output_paths["json"]).read_text())
+                    update = payload["integrations"]["servicenow"]
+                    self.assertEqual(update["status"], "uncertain")
+                    self.assertEqual(update["incident"], "INC123")
+                    markdown = Path(result.output_paths["md"]).read_text()
+                    self.assertIn("**UNCERTAIN**", markdown)
+                    self.assertIn("before retrying", markdown)
+                    self.assertIn("uncertain", " ".join(logs.output))
+
     def test_mock_workflow_runs_without_argparse(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             result = run_incident_pack(

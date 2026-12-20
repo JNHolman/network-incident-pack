@@ -240,8 +240,6 @@ def mock_evidence(
     evidence["neighbors"] = parse_neighbor_command_result(evidence["commands"][2], os_name=MOCK_OS)
     evidence["ping"] = parse_ping_command_result(evidence["commands"][3])
     evidence["traceroute"] = parse_traceroute_command_result(evidence["commands"][4], target=target)
-    evidence["health"] = evaluate_health(evidence)
-    evidence["collection_summary"] = build_collection_summary(evidence)
     return apply_mock_scenario(evidence, scenario)
 
 

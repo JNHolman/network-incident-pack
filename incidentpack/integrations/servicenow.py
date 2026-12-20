@@ -7,12 +7,21 @@ import re
 from dataclasses import dataclass, field
 from typing import Mapping, Optional
 
-from incidentpack.integrations.http import ApiError, JsonApiClient
+from incidentpack.integrations.http import ApiError, ApiRequestRejected, JsonApiClient
 from incidentpack.validation import validate_https_endpoint
 
 
 class ServiceNowError(ApiError):
     """Raised when ServiceNow configuration or incident data is invalid."""
+
+
+class ServiceNowDeliveryUncertain(ServiceNowError):
+    """The append may have succeeded even though confirmation was lost."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            f"Work-note delivery uncertain. Check the incident before retrying. {reason}"
+        )
 
 
 @dataclass(frozen=True)
@@ -126,8 +135,11 @@ class ServiceNowClient:
                 json_body={"work_notes": notes},
                 auth=self._auth,
             )
-        except ApiError as error:
+        except ApiRequestRejected as error:
             raise ServiceNowError(f"ServiceNow update failed: {error}") from error
-        if not isinstance(payload, dict) or not isinstance(payload.get("result"), dict):
-            raise ServiceNowError("ServiceNow update response is missing a result object")
+        except ApiError as error:
+            raise ServiceNowDeliveryUncertain(str(error)) from error
+        result = payload.get("result") if isinstance(payload, dict) else None
+        if not isinstance(result, dict) or result.get("sys_id") != incident.sys_id:
+            raise ServiceNowDeliveryUncertain("Response did not confirm the incident sys_id.")
         return incident

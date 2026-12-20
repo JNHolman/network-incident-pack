@@ -26,6 +26,7 @@ from incidentpack.integrations.azure import AzureClient, AzureError, AzureSettin
 from incidentpack.integrations.netbox import NetBoxClient, NetBoxSettings
 from incidentpack.integrations.servicenow import (
     ServiceNowClient,
+    ServiceNowDeliveryUncertain,
     ServiceNowError,
     ServiceNowSettings,
 )
@@ -257,7 +258,7 @@ def run_incident_pack(
                 "status": "enriched",
                 "resource": context.name,
             }
-            logger.info("Enriched report from Azure VM=%s", context.name)
+            logger.info("Enriched report from Azure VM=%s", redact_secret_text(context.name))
         except AzureError as error:
             evidence.setdefault("integrations", {})["azure"] = {
                 "status": "failed",
@@ -267,6 +268,10 @@ def run_incident_pack(
             exit_code = 1
 
     if request.servicenow_update:
+        # Azure context and diagnostics arrived after the initial validation.
+        if request.azure_vm_resource_id:
+            evidence = sanitize_report(evidence)
+            validate_report(evidence)
         try:
             notes = build_markdown(evidence, md_max_lines=request.md_max_lines)
             client = resolved_servicenow_factory(ServiceNowSettings.from_env())
@@ -277,12 +282,13 @@ def run_incident_pack(
             }
             logger.info("Updated ServiceNow incident=%s", incident.number)
         except ServiceNowError as error:
+            status = "uncertain" if isinstance(error, ServiceNowDeliveryUncertain) else "failed"
             evidence.setdefault("integrations", {})["servicenow"] = {
-                "status": "failed",
+                "status": status,
                 "incident": request.servicenow_update.strip().upper(),
                 "error": str(error),
             }
-            logger.error("ServiceNow update failed: %s", redact_secret_text(str(error)))
+            logger.error("ServiceNow update %s: %s", status, redact_secret_text(str(error)))
             exit_code = 1
 
     # Integrations mutate the report, so sanitize and enforce the contract again.
