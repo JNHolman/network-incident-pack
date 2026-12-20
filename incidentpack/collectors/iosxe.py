@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -109,11 +110,17 @@ def _session(host: str, deadline: float) -> Iterator[Any]:
             # Close SSH directly. Never probe or exit configuration mode.
             pass
 
+        def find_prompt(self, *args, **kwargs):
+            # Capture the exact EXEC prompt before the IOS driver shortens the hostname.
+            prompt = super().find_prompt(*args, **kwargs)
+            self._prompt_pattern = rf"(?:^|\n){re.escape(prompt)}[ \t]*\Z"
+            return prompt
+
         def send_command(self, command_string, *, read_timeout):
             self.channel.remaining = _MAX_BYTES
             self.channel.expires = min(deadline, monotonic() + read_timeout)
             return super().send_command(
-                command_string, read_timeout=read_timeout, auto_find_prompt=False
+                command_string, read_timeout=read_timeout, expect_string=self._prompt_pattern
             )
 
     options = _credentials()

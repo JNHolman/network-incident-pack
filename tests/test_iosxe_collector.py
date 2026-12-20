@@ -213,6 +213,14 @@ class DriverTests(unittest.TestCase):
                 self.assertEqual(options["auth_timeout"], 10)
 
     def test_netmiko_reads_real_driver_with_simulated_channel(self):
+        self.check_channel("lab-router#")
+
+    def test_fragmented_output_with_prompt_in_description_keeps_all_interfaces(self):
+        for prompt in ("lab-router#", "long.lab-router-name>"):
+            with self.subTest(prompt=prompt):
+                self.check_channel(prompt, fragmented=True)
+
+    def check_channel(self, prompt, fragmented=False):
         channel = mock.Mock()
         pending = []
         sent = []
@@ -220,18 +228,37 @@ class DriverTests(unittest.TestCase):
         def send(data):
             command = data.decode().strip()
             if command.startswith("show "):
+                self.assertFalse(pending, "Next command sent before the prompt arrived")
                 sent.append(command)
                 output = OUTPUTS[len(sent) - 1]
+                if fragmented and command == "show interfaces":
+                    before, after = output.split("PRIVATE-TRANSCRIPT-MARKER")
+                    # Pause after the description, then split the actual prompt.
+                    pending.extend([
+                        f"{command}\r\n{before}{prompt}".encode(),
+                        None,
+                        None,
+                        f"{after}\r\n{prompt[:-1]}".encode(),
+                        None,
+                        prompt[-1].encode(),
+                    ])
+                    return
             else:
                 self.assertIn(command, ("terminal width 511", "terminal length 0", ""))
                 output = ""
-            pending.append(f"{command}\r\n{output}\r\nlab-router#".encode())
+            pending.append(f"{command}\r\n{output}\r\n{prompt}".encode())
+
+        def ready():
+            if pending and pending[0] is None:
+                pending.pop(0)
+                return False
+            return bool(pending)
 
         def establish(session):
             session.remote_conn = channel
 
         channel.sendall.side_effect = send
-        channel.recv_ready.side_effect = lambda: bool(pending)
+        channel.recv_ready.side_effect = ready
         channel.recv.side_effect = lambda size: pending.pop(0)
         logger = logging.getLogger("netmiko")
         previous = list(logger.filters)
@@ -241,6 +268,10 @@ class DriverTests(unittest.TestCase):
         ):
             result = iosxe.collect_iosxe(HOST, mock=False)
         self.assertEqual(result["status"], "success", result)
+        ethernet, loopback = result["interfaces"]["items"]
+        self.assertEqual(ethernet["crc_errors"], 0)
+        self.assertEqual(loopback["name"], "Loopback0")
+        self.assertFalse(pending)
         self.assertEqual(sent, ["show interfaces", "show ip route", "show ip bgp summary"])
         self.assertEqual(logger.filters, previous)
         channel.close.assert_called_once()
@@ -252,9 +283,9 @@ class DriverTests(unittest.TestCase):
 
                 def establish(session):
                     session.remote_conn = channel
-                    session.base_prompt = "lab-router"
 
                 def prepare(session):
+                    session.set_base_prompt()
                     if case == "unexpected":
                         session.write_channel("unexpected input\n")
 
@@ -262,6 +293,7 @@ class DriverTests(unittest.TestCase):
                 channel.recv.return_value = b"PRIVATE" * 100
                 with (
                     mock.patch.object(self.driver, "establish_connection", establish),
+                    mock.patch.object(self.driver, "find_prompt", return_value="lab-router#"),
                     mock.patch.object(self.driver, "session_preparation", prepare),
                     mock.patch.object(iosxe, "_MAX_BYTES", 500),
                 ):

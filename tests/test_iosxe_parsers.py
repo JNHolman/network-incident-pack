@@ -81,6 +81,48 @@ class IOSXEParserTests(unittest.TestCase):
             parse_routes("\n".join(multipath))
         self.assertEqual(len(parse_routes("\n".join([*multipath, first]))), 3)
 
+    def test_unrelated_routes_cannot_complete_a_subnet_group(self):
+        header, group, first, second = fixture("routes/no_default_route").splitlines()
+        variable, connected, local = fixture("routes/default_route").splitlines()[-3:]
+        outside = "S 203.0.113.0/24 [1/0] via 192.0.2.1"
+        for declaration, member, unrelated in (
+            (group, first, outside),
+            (group, first, "S* 0.0.0.0/0 [1/0] via 192.0.2.1"),
+            (group, first, "L 10.0.0.1/32 is directly connected, GigabitEthernet2"),
+            (variable, connected, outside),
+            (variable, connected, local.replace("192.0.2.10", "192.0.3.10")),
+        ):
+            with self.subTest(unrelated=unrelated), self.assertRaises(ValueError):
+                parse_routes("\n".join([header, declaration, member, unrelated]))
+        rows = parse_routes("\n".join([header, group, first, second, outside]))
+        self.assertEqual(rows[-1]["prefix"], "203.0.113.0/24")
+
+    def test_fixed_masks_stay_within_the_major_network(self):
+        for start, sibling, outside, mask in (
+            ("172.16.0.0", "172.16.1.0", "172.17.0.0", 24),
+            ("192.0.2.0", "192.0.2.128", "192.0.3.0", 25),
+        ):
+            with self.subTest(start=start):
+                table = (
+                    "Gateway of last resort is not set\n"
+                    f"{start}/{mask} is subnetted, 2 subnets\n"
+                    f"C {start} is directly connected, Gi1\n"
+                )
+                rows = parse_routes(table + f"C {sibling} is directly connected, Gi2")
+                self.assertEqual(rows[-1]["prefix"], f"{sibling}/{mask}")
+                with self.assertRaises(ValueError):
+                    parse_routes(table + f"C {outside} is directly connected, Gi2")
+
+    def test_route_next_hop_requires_complete_details(self):
+        base = "Gateway of last resort is not set\nO 192.0.2.0/24 [110/20] via 10.0.0.2"
+        for tail in ("00:0", "00:01:", "01:60:00", "1d02", "00:0, GigabitEthernet1", ", Gi1"):
+            with self.subTest(tail=tail), self.assertRaises(ValueError):
+                parse_routes(f"{base}, {tail}")
+        for age in ("00:02:01", "1d02h", "2w3d", "1y2w"):
+            with self.subTest(age=age):
+                self.assertIsNone(parse_routes(f"{base}, {age}")[0]["interface"])
+                self.assertEqual(parse_routes(f"{base}, {age}, Gi1")[0]["interface"], "Gi1")
+
     def test_bgp_established_and_zero_prefixes(self):
         (peer,) = parse_bgp(fixture("bgp/established"))
         self.assertEqual(

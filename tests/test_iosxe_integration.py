@@ -127,6 +127,27 @@ class IOSXEIntegrationTests(unittest.TestCase):
         self.assertIn("PARTIAL", stdout)
         self.assertEqual(data["health"]["status"], "healthy")
 
+    def test_incomplete_route_group_is_partial_in_ticket_and_cli(self):
+        ticket = self.patch("incidentpack.application.ServiceNowClient").return_value
+        ticket.add_work_notes.return_value.number = "INC123"
+        header, group, first, _ = fixture("routes/no_default_route").splitlines()
+        self.outputs[1] = "\n".join([header, group, first, "S 203.0.113.0/24 [1/0] via 192.0.2.1"])
+        env = {
+            "SERVICENOW_URL": "https://example.test",
+            "SERVICENOW_USER": "user",
+            "SERVICENOW_PASSWORD": "test",
+        }
+        with mock.patch.dict(os.environ, env):
+            data, markdown, stdout = self.cli("--iosxe", "--servicenow-update", "INC123", expected=1)
+        self.assertIn("IOS-XE collection: PARTIAL", stdout)
+        self.assertEqual(data["device_evidence"]["routes"]["items"], [])
+        self.assertEqual(data["device_evidence"]["bgp"]["status"], "success")
+        self.assertEqual(data["health"]["status"], "healthy")
+        ticket.add_work_notes.assert_called_once()
+        for summary in (markdown, ticket.add_work_notes.call_args.args[1]):
+            self.assertIn("IPv4 routes: parse_error", summary)
+            self.assertNotIn("203.0.113.0/24", summary)
+
     def test_transport_failure_stops_device_only(self):
         self.outputs[1] = TimeoutError("PRIVATE-TRANSCRIPT")
         data, markdown, stdout = self.cli("--iosxe", expected=1)
@@ -155,7 +176,8 @@ class IOSXEIntegrationTests(unittest.TestCase):
             mock.patch.dict(os.environ, env, clear=True),
             mock.patch.object(iosxe, "_session", self.real_session),
             mock.patch.object(CiscoIosSSH, "establish_connection"),
-            mock.patch.object(CiscoIosSSH, "session_preparation"),
+            mock.patch.object(CiscoIosSSH, "find_prompt", return_value="lab-router#"),
+            mock.patch.object(CiscoIosSSH, "session_preparation", CiscoIosSSH.set_base_prompt),
             mock.patch.object(
                 CiscoIosSSH,
                 "send_command",

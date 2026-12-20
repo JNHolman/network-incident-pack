@@ -1,3 +1,3 @@
 """Network Incident Pack package."""
 
-__version__ = "1.1.3"
+__version__ = "3.0.0"

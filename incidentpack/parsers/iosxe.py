@@ -74,7 +74,20 @@ _ROUTE = re.compile(
     r"^([A-Za-z][*+%p]?(?:\s+(?:IA|E[12]|N[12]|EX|L[12]|su|ia))?)\s+"
     r"([\d.]+)(?:/(\d+))?(?:\s+(.*))?$"
 )
-_VIA = re.compile(r"\[(\d+)/(\d+)\] via ([\d.]+)(?:,\s*(.*))?$")
+_AGE = r"(?:\d{2}:[0-5]\d:[0-5]\d|\d+y\d+w|\d+w\d+d|\d+d\d+h|\d+h\d+m)"
+_VIA = re.compile(
+    rf"\[(\d+)/(\d+)\] via ([\d.]+)(?:,\s*{_AGE})?(?:,\s*({_INTERFACE}))?"
+)
+
+
+def _subnet_group(header: IPv4Network, variable: bool) -> IPv4Network:
+    # Fixed-mask IOS headers show the inherited mask, not the major network's
+    # boundary. For example, 10.0.0.0/24 can introduce siblings across 10/8.
+    if variable:
+        return header
+    first = header.network_address.packed[0]
+    major = 8 if first < 128 else 16 if first < 192 else 24
+    return header.supernet(new_prefix=min(major, header.prefixlen))
 
 
 def parse_routes(text: str) -> list[dict[str, Any]]:
@@ -82,6 +95,7 @@ def parse_routes(text: str) -> list[dict[str, Any]]:
     rows = []
     in_table = False
     gateway_network = None
+    group_network = None
     expected_subnets = 0
     group_prefixes: set[str] = set()
     inherited = prefix = protocol = None
@@ -101,19 +115,27 @@ def parse_routes(text: str) -> list[dict[str, Any]]:
         if not in_table or not line:
             continue
         if group := re.fullmatch(
-            r"[\d.]+/(\d+) is (variably )?subnetted,\s*(\d+) subnets?(?:,\s*\d+ masks?)?", line
+            r"([\d.]+/\d+) is (variably )?subnetted,\s*(\d+) subnets?(?:,\s*\d+ masks?)?", line
         ):
             if pending or len(group_prefixes) < expected_subnets:
                 raise ValueError("Incomplete subnet group")
             expected_subnets = int(group[3])
             group_prefixes.clear()
-            inherited = None if group[2] else group[1]
+            header = IPv4Network(group[1])
+            group_network = _subnet_group(header, bool(group[2]))
+            inherited = None if group[2] else header.prefixlen
             prefix = None
             continue
         if route := _ROUTE.fullmatch(line):
-            if pending or not (route[3] or inherited):
+            if pending or (route[3] is None and inherited is None):
                 raise ValueError("Incomplete route")
-            prefix = str(IPv4Network(f"{route[2]}/{route[3] or inherited}"))
+            network = IPv4Network(f"{route[2]}/{route[3] or inherited}")
+            if group_network is not None and len(group_prefixes) < expected_subnets:
+                if not network.subnet_of(group_network) or (
+                    inherited is not None and network.prefixlen != inherited
+                ):
+                    raise ValueError("Route outside incomplete subnet group")
+            prefix = str(network)
             code = route[1][0]
             protocol = _PROTOCOLS.get(code, code)
             line = route[4] or ""
@@ -124,13 +146,9 @@ def parse_routes(text: str) -> list[dict[str, Any]]:
             raise ValueError("Missing route prefix")
         hop = distance = metric = interface = None
         if path := _VIA.fullmatch(line):
-            if line.endswith(","):
-                raise ValueError("Incomplete next-hop details")
             distance, metric = int(path[1]), int(path[2])
             hop = str(IPv4Address(path[3]))
-            tail = (path[4] or "").split(",")[-1].strip()
-            if re.fullmatch(_INTERFACE, tail):
-                interface = tail
+            interface = path[4]
         elif direct := re.fullmatch(rf"is directly connected,\s*({_INTERFACE})", line):
             interface = direct[1]
         else:
@@ -148,6 +166,8 @@ def parse_routes(text: str) -> list[dict[str, Any]]:
         # Multiple next hops for the same prefix count as one advertised subnet.
         if len(group_prefixes) < expected_subnets:
             group_prefixes.add(prefix)
+            if len(group_prefixes) == expected_subnets:
+                inherited = None
         pending = False
     if not in_table or pending or len(group_prefixes) < expected_subnets:
         raise ValueError("Incomplete route table")
