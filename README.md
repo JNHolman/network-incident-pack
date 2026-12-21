@@ -13,6 +13,10 @@ The goal is not to replace an engineer. It is to reduce repetitive first-pass wo
 
 ## Multi-device investigation in 4.0
 
+[Release notes and lab results](docs/RELEASE-4.0.0.md) · [Investigation guide](docs/INVESTIGATION.md)
+
+Compare an authorized Cisco IOS-XE inventory with a known-good snapshot. The report separates observed changes from inferred causes and downstream impact. Optional NetBox links provide topology context.
+
 Run a synthetic incident without SSH, NetBox, or credentials.
 
 ```bash
@@ -115,7 +119,7 @@ Cloud incidents can involve both packet-path behavior and cloud control-plane co
 
 The project is validated through real localhost TCP/DNS execution, live macOS execution, Ubuntu CI execution, cross-platform parser fixtures, deterministic failure scenarios, CLI/application tests, security/input-validation tests, integration contract tests, and the live Azure VM run described above.
 
-Windows behavior is fixture-tested rather than represented as live Windows lab validation. NetBox and ServiceNow are contract-tested rather than presented as production-environment validation.
+Three virtual IOS-XE routers were tested in Cisco Modeling Labs. A separate run used the real NetBox 4.2.9 API with captured router evidence. Windows coverage uses fixtures. ServiceNow coverage uses mocked HTTP contracts.
 
 See [Validation](docs/VALIDATION.md) for the full evidence boundaries.
 

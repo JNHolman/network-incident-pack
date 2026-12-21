@@ -64,6 +64,6 @@ Snapshot schema v1 records capture and per-device UTC windows, identity, coverag
 
 ## Optional inventory contract
 
-Use `NETBOX_URL` and a restricted `NETBOX_TOKEN`. The supported fixture shape is the NetBox 4.2 DCIM list API. Match `devices/?id=` by numeric ID and read `interfaces/?device_id=` using count, next and results. Each direct link requires one `dcim.interface` peer with a nested device ID, interface ID and name. The client bounds reads to 100 pages of up to 100 interfaces per device, rejects scope changes and ignores peer addresses for SSH.
+Use `NETBOX_URL` and a restricted `NETBOX_TOKEN`. The client supports the NetBox 4.2 DCIM list API, [tested with 4.2.9 and recorded IOS-XE evidence](RELEASE-4.0.0.md#validation). Match `devices/?id=` by numeric ID and read `interfaces/?device_id=` using count, next and results. Each direct link requires one `dcim.interface` peer with a nested device ID, interface ID and name. The client bounds reads to 100 pages of up to 100 interfaces per device, rejects scope changes and ignores peer addresses for SSH.
 
 Topology is documented intent. Verify that IDs and exact interface names are current before capture. There is no discovery, path tracing through patch panels or inference of new targets. Only complete topology can support cross-device link attribution. A complete empty link set is distinct from disabled, skipped, unavailable, unmatched and partial coverage. Existing ServiceNow, Azure and host-side workflows are separate from these commands.

@@ -1,6 +1,6 @@
 # Cisco IOS-XE lab validation plan
 
-**Status — planned, no live IOS-XE validation recorded.** The automated suite uses synthetic command output, a simulated SSH channel and mocked integrations. It can verify the collector and report contracts without a router. Device compatibility requires a separately authorized lab run.
+**4.0.0 lab results** are recorded in the [release notes](RELEASE-4.0.0.md#validation). This guide describes repeatable checks for an authorized lab. The results apply to the tested image and scenarios only.
 
 ## Offline preflight
 
@@ -54,7 +54,7 @@ For each case record the snapshot, expected state, observed status and exit code
 
 A passing lab run requires agreement with independent observations, no unexpected commands or configuration differences, no leaked secrets and no orphaned SSH sessions. Document any image-specific gaps before claiming compatibility. Restore snapshots, revoke temporary access and remove disposable trust files and reports according to the lab's retention policy.
 
-## Additional 4.0 validation after lab authorization
+## Reproducing multi-device checks in an authorized lab
 
 1. Use two approved routers with verified keys, known interface names and an independently verified direct NetBox link. Keep all other inventory entries outside the selection.
 2. Follow the [investigation guide](INVESTIGATION.md). Record a healthy baseline, then compare worker limits 1 and 2. Verify per-device timestamps, distinct sessions, coverage and command logs.
