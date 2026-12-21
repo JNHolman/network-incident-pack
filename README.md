@@ -4,9 +4,11 @@
 [![CodeQL](https://github.com/JNHolman/network-incident-pack/actions/workflows/codeql.yml/badge.svg)](https://github.com/JNHolman/network-incident-pack/actions/workflows/codeql.yml)
 [Release v4.0.0](https://github.com/JNHolman/network-incident-pack/releases/tag/v4.0.0)
 
-When a branch loses connectivity, the first engineer has to establish whether the problem is on the host, in the routing path, at a firewall or in the cloud. That often means repeating commands across devices, comparing their output and manually assembling an incident handoff.
+When a network outage disrupts a branch office or business service, engineers must quickly determine what failed, where the problem started and which other systems may be affected. Gathering that evidence manually across devices and cloud services takes time and can delay the response.
 
-I built **Network Incident Pack** to automate that investigation. It collects network evidence, compares Cisco IOS-XE device state against a known-good baseline, correlates changes across routers and produces a structured explanation of what changed, what may have caused it and what remains unknown. Host diagnostics and optional NetBox, Azure and ServiceNow integrations support the same goal: give engineers a consistent starting point, reduce duplicated troubleshooting and provide evidence for escalation.
+I built **Network Incident Pack**, a Python-based incident automation tool that collects troubleshooting evidence, compares it with a known-good network state and generates a report showing what changed, the likely cause and what still needs investigation. It gives operations teams a consistent starting point for troubleshooting and escalation.
+
+In a controlled three-router Cisco lab, the tool analyzed routing and interface failures in under two seconds per investigation after the faults were established. All 18 live investigations reproduced identical reports through offline replay. These results demonstrate repeatable diagnosis, not a measured reduction in production outage duration.
 
 ## Investigating a routing failure
 
