@@ -18,6 +18,10 @@ class ApiError(RuntimeError):
     """Raised when an external API request cannot be completed safely."""
 
 
+class ApiRequestRejected(ApiError):
+    """The server explicitly rejected the request before applying it."""
+
+
 @dataclass(frozen=True)
 class RetryPolicy:
     """Bounded retry settings for transient HTTP failures."""
@@ -64,11 +68,12 @@ class JsonApiClient:
         json_body: Optional[Mapping[str, object]] = None,
         auth: Optional[tuple[str, str]] = None,
     ) -> Any:
-        """Send one JSON API request with bounded retries for transient failures."""
+        """Retry transient failures only for safe HTTP methods."""
         policy = self.retry_policy
+        attempts = policy.max_attempts if method.upper() in {"GET", "HEAD", "OPTIONS"} else 1
         last_error: BaseException | None = None
 
-        for attempt in range(1, policy.max_attempts + 1):
+        for attempt in range(1, attempts + 1):
             try:
                 response = self.session.request(
                     method,
@@ -87,10 +92,10 @@ class JsonApiClient:
                     method,
                     redact_secret_text(url),
                     attempt,
-                    policy.max_attempts,
+                    attempts,
                     type(error).__name__,
                 )
-                if attempt >= policy.max_attempts:
+                if attempt >= attempts:
                     message = (
                         f"API request failed after {attempt} attempts: "
                         f"{type(error).__name__}: {redact_secret_text(str(error))}"
@@ -111,9 +116,9 @@ class JsonApiClient:
                     redact_secret_text(url),
                     response.status_code,
                     attempt,
-                    policy.max_attempts,
+                    attempts,
                 )
-                if attempt < policy.max_attempts:
+                if attempt < attempts:
                     self._sleep_before_retry(attempt)
                     continue
 
@@ -121,7 +126,10 @@ class JsonApiClient:
                 body = redact_secret_text((response.text or "").strip().replace("\n", " "))
                 if len(body) > 240:
                     body = body[:240] + "..."
-                raise ApiError(
+                status = response.status_code
+                rejected = 400 <= status < 500 and status not in (408, 429)
+                error_type = ApiRequestRejected if rejected else ApiError
+                raise error_type(
                     f"API request returned HTTP {response.status_code}"
                     + (f": {body}" if body else "")
                 )

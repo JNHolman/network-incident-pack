@@ -69,15 +69,19 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(result["status"], "healthy")
         self.assertTrue(any("No default route" in finding for finding in result["findings"]))
 
-    def test_route_problem_contributes_when_target_reachability_is_not_proven(self):
+    def test_local_findings_do_not_change_degraded_reachability_or_status(self):
         evidence = base_evidence()
-        evidence["routes"] = {"status": "degraded"}
         evidence["ping"] = {"status": "failed"}
         evidence["traceroute"] = {"status": "unknown"}
         evidence["tcp"] = []
+        self.assertEqual(evaluate_health(evidence)["status"], "degraded")
+        evidence["routes"] = {"status": "degraded"}
+        evidence["interfaces"] = {"status": "failed"}
         result = evaluate_health(evidence)
         self.assertEqual(result["reachability"], "degraded")
         self.assertEqual(result["status"], "degraded")
+        self.assertTrue(any("No default route" in finding for finding in result["findings"]))
+        self.assertTrue(any("No active local interfaces" in f for f in result["findings"]))
 
     def test_neighbor_unresolved_is_informational_to_overall_status(self):
         evidence = base_evidence()

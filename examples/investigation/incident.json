@@ -1,0 +1,251 @@
+{
+  "snapshot_schema_version": 1,
+  "application_version": "4.0.0",
+  "capture_id": "00000000-0000-4000-8000-000000000002",
+  "mode": "synthetic",
+  "started_at": "2026-01-15T09:01:00+00:00",
+  "finished_at": "2026-01-15T09:01:00+00:00",
+  "coverage": {
+    "requested": 3,
+    "success": 3,
+    "partial": 0,
+    "failed": 0,
+    "skipped": 0
+  },
+  "devices": [
+    {
+      "name": "edge",
+      "address": "198.51.100.1",
+      "netbox_id": 1,
+      "started_at": "2026-01-15T09:01:00+00:00",
+      "finished_at": "2026-01-15T09:01:00+00:00",
+      "evidence": {
+        "platform": "cisco_iosxe",
+        "transport": "ssh",
+        "interfaces": {
+          "command": "show interfaces",
+          "status": "success",
+          "error_type": null,
+          "duration_ms": 0,
+          "items": [
+            {
+              "name": "GigabitEthernet1",
+              "admin_state": "up",
+              "oper_state": "down",
+              "line_protocol": "down",
+              "speed": null,
+              "duplex": null,
+              "input_errors": 1,
+              "output_errors": 0,
+              "crc_errors": 1,
+              "output_drops": null
+            }
+          ]
+        },
+        "routes": {
+          "command": "show ip route",
+          "status": "success",
+          "error_type": null,
+          "duration_ms": 0,
+          "items": []
+        },
+        "bgp": {
+          "command": "show ip bgp summary",
+          "status": "not_configured",
+          "error_type": null,
+          "duration_ms": 0,
+          "items": []
+        },
+        "status": "success",
+        "error_type": null,
+        "duration_ms": 0
+      }
+    },
+    {
+      "name": "core",
+      "address": "198.51.100.2",
+      "netbox_id": 2,
+      "started_at": "2026-01-15T09:01:00+00:00",
+      "finished_at": "2026-01-15T09:01:00+00:00",
+      "evidence": {
+        "platform": "cisco_iosxe",
+        "transport": "ssh",
+        "interfaces": {
+          "command": "show interfaces",
+          "status": "success",
+          "error_type": null,
+          "duration_ms": 0,
+          "items": [
+            {
+              "name": "GigabitEthernet1",
+              "admin_state": "up",
+              "oper_state": "down",
+              "line_protocol": "down",
+              "speed": null,
+              "duplex": null,
+              "input_errors": 1,
+              "output_errors": 0,
+              "crc_errors": 1,
+              "output_drops": null
+            },
+            {
+              "name": "GigabitEthernet2",
+              "admin_state": "up",
+              "oper_state": "up",
+              "line_protocol": "up",
+              "speed": null,
+              "duplex": null,
+              "input_errors": null,
+              "output_errors": null,
+              "crc_errors": null,
+              "output_drops": null
+            }
+          ]
+        },
+        "routes": {
+          "command": "show ip route",
+          "status": "success",
+          "error_type": null,
+          "duration_ms": 0,
+          "items": [
+            {
+              "prefix": "192.0.2.4/30",
+              "protocol": "connected",
+              "next_hop": null,
+              "interface": "GigabitEthernet2",
+              "distance": null,
+              "metric": null
+            },
+            {
+              "prefix": "192.0.2.5/32",
+              "protocol": "local",
+              "next_hop": null,
+              "interface": "GigabitEthernet2",
+              "distance": null,
+              "metric": null
+            }
+          ]
+        },
+        "bgp": {
+          "command": "show ip bgp summary",
+          "status": "success",
+          "error_type": null,
+          "duration_ms": 0,
+          "items": [
+            {
+              "neighbor": "192.0.2.1",
+              "remote_as": 65001,
+              "uptime": "00:10:00",
+              "state": "idle",
+              "prefixes_received": null
+            }
+          ]
+        },
+        "status": "success",
+        "error_type": null,
+        "duration_ms": 0
+      }
+    },
+    {
+      "name": "branch",
+      "address": "198.51.100.3",
+      "netbox_id": 3,
+      "started_at": "2026-01-15T09:01:00+00:00",
+      "finished_at": "2026-01-15T09:01:00+00:00",
+      "evidence": {
+        "platform": "cisco_iosxe",
+        "transport": "ssh",
+        "interfaces": {
+          "command": "show interfaces",
+          "status": "success",
+          "error_type": null,
+          "duration_ms": 0,
+          "items": [
+            {
+              "name": "GigabitEthernet1",
+              "admin_state": "up",
+              "oper_state": "up",
+              "line_protocol": "up",
+              "speed": null,
+              "duplex": null,
+              "input_errors": 1,
+              "output_errors": 0,
+              "crc_errors": 1,
+              "output_drops": null
+            }
+          ]
+        },
+        "routes": {
+          "command": "show ip route",
+          "status": "success",
+          "error_type": null,
+          "duration_ms": 0,
+          "items": [
+            {
+              "prefix": "192.0.2.4/30",
+              "protocol": "connected",
+              "next_hop": null,
+              "interface": "GigabitEthernet1",
+              "distance": null,
+              "metric": null
+            },
+            {
+              "prefix": "192.0.2.6/32",
+              "protocol": "local",
+              "next_hop": null,
+              "interface": "GigabitEthernet1",
+              "distance": null,
+              "metric": null
+            }
+          ]
+        },
+        "bgp": {
+          "command": "show ip bgp summary",
+          "status": "not_configured",
+          "error_type": null,
+          "duration_ms": 0,
+          "items": []
+        },
+        "status": "success",
+        "error_type": null,
+        "duration_ms": 0
+      }
+    }
+  ],
+  "topology": {
+    "status": "complete",
+    "devices": {
+      "edge": "complete",
+      "core": "complete",
+      "branch": "complete"
+    },
+    "links": [
+      [
+        {
+          "device_id": 1,
+          "interface_id": 11,
+          "name": "GigabitEthernet1"
+        },
+        {
+          "device_id": 2,
+          "interface_id": 21,
+          "name": "GigabitEthernet1"
+        }
+      ],
+      [
+        {
+          "device_id": 2,
+          "interface_id": 22,
+          "name": "GigabitEthernet2"
+        },
+        {
+          "device_id": 3,
+          "interface_id": 31,
+          "name": "GigabitEthernet1"
+        }
+      ]
+    ],
+    "started_at": "2026-01-15T09:01:00+00:00",
+    "finished_at": "2026-01-15T09:01:00+00:00"
+  }
+}

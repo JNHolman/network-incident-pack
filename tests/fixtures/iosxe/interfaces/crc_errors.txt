@@ -1,0 +1,5 @@
+TenGigabitEthernet1/0/1 is up, line protocol is up (connected)
+  Full-duplex, 10Gb/s, media type is SFP-10GBase-SR
+  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 2
+     12 input errors, 4 CRC, 0 frame, 0 overrun, 8 ignored
+     3 output errors, 0 collisions, 0 interface resets

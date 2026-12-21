@@ -1,0 +1,4 @@
+Gateway of last resort is not set
+      10.0.0.0/24 is subnetted, 2 subnets
+C        10.0.0.0 is directly connected, GigabitEthernet2
+O        10.0.1.0 [110/2] via 10.0.0.2, 00:03:00, GigabitEthernet2

@@ -11,6 +11,20 @@ During an incident, engineers can lose valuable time repeating those checks, int
 
 The goal is not to replace an engineer. It is to reduce repetitive first-pass work, make the evidence easier to interpret, and give the next person a consistent incident handoff.
 
+## Multi-device investigation in 4.0
+
+[Release notes and lab results](docs/RELEASE-4.0.0.md) · [Investigation guide](docs/INVESTIGATION.md)
+
+Compare an authorized Cisco IOS-XE inventory with a known-good snapshot. The report separates observed changes from inferred causes and downstream impact. Optional NetBox links provide topology context.
+
+Run a synthetic incident without SSH, NetBox, or credentials.
+
+```bash
+incident-pack investigate --mock --mock-scenario downstream
+```
+
+This example returns 3 because it detects actionable changes. The private output directory contains the two snapshots, structured findings and a short Markdown report. See the [investigation guide](docs/INVESTIGATION.md) for live capture, offline comparison, interpretation and limitations.
+
 ## Azure validation
 
 Network Incident Pack was tested against a deployed Azure Ubuntu VM from an external macOS client, covering a listening HTTP service, a port with no listener, and an NSG-blocked port. In the ARM-enriched incident run, the tool classified the incident as **DEGRADED**, with reachability **HEALTHY**, and retrieved VM, NIC, VNet, subnet, and NSG metadata through the Azure Resource Manager (ARM) API.
@@ -105,7 +119,7 @@ Cloud incidents can involve both packet-path behavior and cloud control-plane co
 
 The project is validated through real localhost TCP/DNS execution, live macOS execution, Ubuntu CI execution, cross-platform parser fixtures, deterministic failure scenarios, CLI/application tests, security/input-validation tests, integration contract tests, and the live Azure VM run described above.
 
-Windows behavior is fixture-tested rather than represented as live Windows lab validation. NetBox and ServiceNow are contract-tested rather than presented as production-environment validation.
+Three virtual IOS-XE routers were tested in Cisco Modeling Labs. A separate run used the real NetBox 4.2.9 API with captured router evidence. Windows coverage uses fixtures. ServiceNow coverage uses mocked HTTP contracts.
 
 See [Validation](docs/VALIDATION.md) for the full evidence boundaries.
 
@@ -126,10 +140,19 @@ python -m lab.live_demo --scenario service-refused --out-dir ./lab-output
 
 Run the full local validation matrix by omitting `--scenario`.
 
+## Optional Cisco IOS-XE diagnostics
+
+To preview the CLI without SSH or Netmiko, run `incident-pack --target 192.0.2.10 --mock --iosxe --non-interactive`. The device section will show `skipped`. Mock mode does not simulate a successful device login.
+
+For an authorized device, install `python -m pip install -e ".[cisco]"` and follow the [credential and host-key requirements](SECURITY.md#cisco-ios-xe). Add `--iosxe` to a direct, inventory or NetBox run. The resolved target must be the intended SSH endpoint. Python callers can set `IncidentPackRequest(iosxe=True, ...)`.
+
+The collector runs `show interfaces`, `show ip route` and `show ip bgp summary`. JSON includes normalized device records. Markdown and ServiceNow notes summarize device status and counts. An incomplete device run returns exit code 1 and preserves host reports. Invalid options return 2. See [collection limits and interpretation](docs/ENGINEERING.md#optional-ios-xe-collection).
+
 ## Documentation
 
 - [Engineering and Architecture](docs/ENGINEERING.md)
 - [Validation](docs/VALIDATION.md)
+- [IOS-XE lab validation plan](docs/IOSXE_LAB.md)
 - [Security](SECURITY.md)
 
 ## License

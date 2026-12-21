@@ -6,8 +6,10 @@ import ipaddress
 import os
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from incidentpack.integrations.http import ApiError, JsonApiClient
+from incidentpack.security import redact_secret_text
 from incidentpack.validation import validate_https_endpoint
 
 
@@ -121,3 +123,148 @@ class NetBoxClient:
             raise NetBoxError(f"Invalid NetBox primary IP address: {address_value}") from error
         dns_name = str(primary.get("dns_name") or "").strip()
         return address, dns_name
+
+    def _dcim(self, resource, **params):
+        return self.http.request_json(
+            "GET",
+            f"{self.settings.url}/api/dcim/{resource}/",
+            headers={"Authorization": f"Token {self.settings.token}", "Accept": "application/json"},
+            params=params,
+        )
+
+    def _interfaces(self, device_id):
+        """NetBox 4.2 offset pagination. Rebuild requests from trusted inputs only."""
+        offset = 0
+        count = None
+        seen = set()
+        endpoint = urlsplit(f"{self.settings.url}/api/dcim/interfaces/")
+        for _ in range(100):
+            page = self._dcim("interfaces", device_id=device_id, limit=100, offset=offset)
+            total, rows = page["count"], page["results"]
+            if (
+                type(total) is not int
+                or not 0 <= total <= 10000
+                or count not in (None, total)
+                or not isinstance(rows, list)
+                or len(rows) > 100
+            ):
+                raise NetBoxError("Invalid interface page")
+            count = total
+            for row in rows:
+                if row["device"]["id"] != device_id or row["id"] in seen or len(seen) >= count:
+                    raise NetBoxError("Inconsistent interface page")
+                seen.add(row["id"])
+                yield row
+            nxt = page["next"]
+            if nxt is None:
+                if len(seen) != count:
+                    raise NetBoxError("Incomplete interface pages")
+                return
+            if not rows or len(seen) >= count or not isinstance(nxt, str):
+                raise NetBoxError("Invalid continuation")
+            url = urlsplit(urljoin(endpoint.geturl(), nxt))
+            if (
+                url.scheme != "https"
+                or url.hostname != endpoint.hostname
+                or (443 if url.port is None else url.port)
+                != (443 if endpoint.port is None else endpoint.port)
+                or url.username is not None
+                or url.fragment
+                or url.path != endpoint.path
+                or "\\" in nxt
+                or not nxt.isascii()
+                or not nxt.isprintable()
+                or any(c.isspace() for c in nxt)
+            ):
+                raise NetBoxError("Unsafe continuation")
+            query = parse_qs(url.query, strict_parsing=True, keep_blank_values=True)
+            offset = len(seen)
+            if (
+                query.get("offset") != [str(offset)]
+                or query.get("device_id") != [str(device_id)]
+                or set(query) - {"device_id", "limit", "offset"}
+            ):
+                raise NetBoxError("Unexpected pagination scope")
+        raise NetBoxError("Page limit reached")
+
+    def topology(self, targets):
+        """Read direct interface peers only. Peer records never select SSH destinations."""
+        states = {}
+        links = {}
+        partners = {}
+        declared = set()
+        for name, device_id in targets.items():
+            states[name] = "unmatched"
+            if device_id is None:
+                continue
+            states[name] = "unavailable"
+            try:
+                page = self._dcim("devices", id=device_id, limit=2)
+                if (
+                    type(page["count"]) is not int
+                    or not isinstance(page["results"], list)
+                    or page["next"] is not None
+                ):
+                    continue
+                if page["count"] == 0 and page["results"] == []:
+                    states[name] = "unmatched"
+                    continue
+                if (
+                    page["count"] != 1
+                    or len(page["results"]) != 1
+                    or type(page["results"][0]["id"]) is not int
+                    or page["results"][0]["id"] != device_id
+                ):
+                    continue
+                states[name] = "partial"
+                for row in self._interfaces(device_id):
+                    local = endpoint_record(row)
+                    peers = row["link_peers"]
+                    if not isinstance(peers, list):
+                        raise NetBoxError("Invalid peers")
+                    if not peers:
+                        if row.get("cable") is not None:
+                            raise NetBoxError("Missing cable peer")
+                        continue
+                    if row["link_peers_type"] != "dcim.interface" or len(peers) != 1:
+                        raise NetBoxError("Unsupported cable termination")
+                    remote = endpoint_record(peers[0])
+                    pair = sorted([local, remote], key=lambda end: end["interface_id"])
+                    key = tuple(end["interface_id"] for end in pair)
+                    if key[0] == key[1] or any(partners.get(i, key) != key for i in key):
+                        raise NetBoxError("Ambiguous link")
+                    for i in key:
+                        partners[i] = key
+                    if links.setdefault(key, pair) != pair:
+                        raise NetBoxError("Conflicting link")
+                    declared.add(local["interface_id"])
+                states[name] = "complete"
+            except (ApiError, ValueError, KeyError, IndexError, TypeError):
+                # Preserve only validated links and fixed outcomes, never response bodies.
+                continue
+        # Check reciprocity after all pages, independent of selection order.
+        selected = {device_id: name for name, device_id in targets.items()}
+        confirmed = []
+        for key in sorted(links):
+            pair = links[key]
+            if all(end["device_id"] in selected for end in pair) and not declared.issuperset(key):
+                for end in pair:
+                    name = selected[end["device_id"]]
+                    if states[name] == "complete":
+                        states[name] = "partial"
+                continue
+            confirmed.append(pair)
+        return states, confirmed
+
+
+def endpoint_record(row):
+    device_id, interface_id, name = row["device"]["id"], row["id"], row["name"]
+    if (
+        any(type(i) is not int or i <= 0 for i in (device_id, interface_id))
+        or not isinstance(name, str)
+        or not name.isprintable()
+        or not 0 < len(name) <= 128
+        or redact_secret_text(name) != name
+    ):
+        raise NetBoxError("Invalid interface endpoint")
+    return {"device_id": device_id, "interface_id": interface_id, "name": name}

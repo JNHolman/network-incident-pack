@@ -5,8 +5,10 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Mapping, Sequence
+from ipaddress import IPv4Address, IPv4Network
 from typing import Any, List, TypedDict
 
+from incidentpack.collectors.iosxe import COMMANDS, MAX_ROWS
 from incidentpack.security import redact_secret_text
 
 CURRENT_SCHEMA_VERSION = 2
@@ -21,7 +23,6 @@ _FORBIDDEN_SECRET_KEYS = {
     "apikey",
 }
 _PARSE_SECTIONS = ("interfaces", "routes", "neighbors", "ping", "traceroute")
-
 
 
 def sanitize_report(value: Any) -> Any:
@@ -118,6 +119,139 @@ def _find_forbidden_key(value: Any, path: str = "report") -> str:
     return ""
 
 
+_DEVICE_ERRORS = {
+    "invalid_credentials",
+    "invalid_key_file",
+    "invalid_known_hosts",
+    "dependency_missing",
+    "budget_exhausted",
+    "command_timeout",
+    "output_limit",
+    "unexpected_command",
+    "authentication_failed",
+    "host_key_rejected",
+    "connection_failed",
+    "connection_timeout",
+    "connection_lost",
+    "session_error",
+    "collector_error",
+    "empty_output",
+    "truncated",
+    "authorization_denied",
+    "unsupported_command",
+    "command_error",
+    "parse_error",
+    "mock_mode",
+}
+
+
+def _count(value: Any) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _valid_device_item(section: str, item: Mapping[str, Any]) -> bool:
+    def text(key: str) -> bool:
+        value = item[key]
+        return isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable()
+
+    if section == "interfaces":
+        return (
+            text("name")
+            and item["admin_state"] in ("up", "down")
+            and item["oper_state"] in ("up", "down", "reset", "deleted")
+            and item["line_protocol"] in ("up", "down", "lowerlayerdown", "unknown")
+            and all(item[k] is None or text(k) for k in ("speed", "duplex"))
+            and all(
+                item[k] is None or _count(item[k])
+                for k in ("input_errors", "output_errors", "crc_errors", "output_drops")
+            )
+        )
+    if section == "routes":
+        return (
+            text("prefix")
+            and str(IPv4Network(item["prefix"])) == item["prefix"]
+            and text("protocol")
+            and (
+                item["next_hop"] is None
+                or (text("next_hop") and str(IPv4Address(item["next_hop"])) == item["next_hop"])
+            )
+            and (item["interface"] is None or text("interface"))
+            and (item["next_hop"] is not None or item["interface"] is not None)
+            and all(item[k] is None or _count(item[k]) for k in ("distance", "metric"))
+        )
+    return (
+        text("neighbor")
+        and str(IPv4Address(item["neighbor"])) == item["neighbor"]
+        and _count(item["remote_as"])
+        and item["remote_as"] <= 4294967295
+        and text("uptime")
+        and item["state"]
+        in (
+            "established",
+            "idle",
+            "idle (admin)",
+            "idle (pfxct)",
+            "active",
+            "connect",
+            "opensent",
+            "openconfirm",
+        )
+        and (
+            item["prefixes_received"] is None
+            or (item["state"] == "established" and _count(item["prefixes_received"]))
+        )
+    )
+
+
+def validate_device(device: Mapping[str, Any], *, mock: bool) -> None:
+    """Validate the optional IOS-XE extension without changing host schema v2."""
+
+    def check(condition: bool) -> None:
+        if not condition:
+            raise ReportValidationError("Invalid IOS-XE device evidence.")
+
+    def check_result(result: Mapping[str, Any]) -> None:
+        check(_count(result["duration_ms"]))
+        error = result["error_type"]
+        check(error is None or (isinstance(error, str) and error in _DEVICE_ERRORS))
+
+    try:
+        check(device["platform"] == "cisco_iosxe" and device["transport"] == "ssh")
+        check_result(device)
+        overall = device["status"]
+        completed = 0
+        failed = 0
+        for key, command in COMMANDS:
+            section = _require_mapping(device, key)
+            check_result(section)
+            check(section["command"] == command)
+            status = section["status"]
+            check(
+                status in ("success", "failed", "skipped")
+                or (key == "bgp" and status == "not_configured")
+            )
+            check(section["error_type"] != "mock_mode")
+            check((status == "failed") == (section["error_type"] is not None))
+            items = _require_list(section, "items")
+            check(len(items) <= MAX_ROWS and (not items or status == "success"))
+            check(all(isinstance(row, Mapping) and _valid_device_item(key, row) for row in items))
+            completed += status in ("success", "not_configured")
+            failed += status == "failed"
+    except (KeyError, TypeError, ValueError):
+        raise ReportValidationError("Invalid IOS-XE device evidence.") from None
+
+    if mock:
+        check(overall == "skipped" and device["error_type"] == "mock_mode")
+        check(not completed and not failed)
+    else:
+        check(device["error_type"] != "mock_mode")
+        if completed == len(COMMANDS) and device["error_type"] is None:
+            check(overall == "success")
+        else:
+            check(failed > 0 or device["error_type"] is not None)
+            check(overall == ("partial" if completed else "failed"))
+
+
 def validate_report(evidence: Mapping[str, Any]) -> None:
     """Validate the JSON/Markdown handoff contract before it leaves the process."""
     if not isinstance(evidence, Mapping):
@@ -144,6 +278,11 @@ def validate_report(evidence: Mapping[str, Any]) -> None:
     tcp = _require_list(evidence, "tcp")
     health = _require_mapping(evidence, "health")
     summary = _require_mapping(evidence, "collection_summary")
+
+    if "device_evidence" in evidence:
+        if meta["mode"] not in ("live", "mock"):
+            raise ReportValidationError("IOS-XE evidence requires a live or mock report.")
+        validate_device(_require_mapping(evidence, "device_evidence"), mock=meta["mode"] == "mock")
 
     health_status = str(health.get("status") or "")
     reachability = str(health.get("reachability") or "")

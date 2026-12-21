@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from incidentpack.collectors import iosxe
 from incidentpack.config import (
     command_timeout_from_config,
     load_config,
@@ -26,6 +28,7 @@ from incidentpack.integrations.azure import AzureClient, AzureError, AzureSettin
 from incidentpack.integrations.netbox import NetBoxClient, NetBoxSettings
 from incidentpack.integrations.servicenow import (
     ServiceNowClient,
+    ServiceNowDeliveryUncertain,
     ServiceNowError,
     ServiceNowSettings,
 )
@@ -45,6 +48,7 @@ from incidentpack.scenarios import BASELINE_SCENARIO, validate_mock_scenario
 from incidentpack.security import redact_secret_text
 from incidentpack.validation import (
     normalize_ports,
+    validate_iosxe_timeouts,
     validate_md_max_lines,
     validate_ports,
     validate_tcp_attempts,
@@ -78,6 +82,9 @@ class IncidentPackRequest:
     tcp_attempts: Optional[int] = None
     servicenow_update: Optional[str] = None
     azure_vm_resource_id: Optional[str] = None
+    iosxe: bool = False
+    iosxe_timeout: Optional[int] = None
+    iosxe_budget: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -197,6 +204,7 @@ def run_incident_pack(
     azure_client_factory: Optional[Callable[[AzureSettings], AzureClient]] = None,
     mock_builder: Callable[..., Dict[str, Any]] = mock_evidence,
     live_collector: Callable[..., Dict[str, Any]] = collect_live_evidence,
+    iosxe_collector: Optional[Callable[..., Dict[str, Any]]] = None,
     progress_callback: Optional[ProgressCallback] = None,
 ) -> IncidentPackResult:
     """Execute one complete incident-pack workflow and return a reusable result object."""
@@ -206,6 +214,20 @@ def run_incident_pack(
     scenario = validate_mock_scenario(request.mock_scenario)
     if not request.mock and scenario != BASELINE_SCENARIO:
         raise ValueError("--mock-scenario requires --mock.")
+    if type(request.iosxe) is not bool or (request.iosxe and type(request.mock) is not bool):
+        raise ValueError("IOS-XE and mock mode require explicit boolean values.")
+    if not request.iosxe and (
+        request.iosxe_timeout is not None or request.iosxe_budget is not None
+    ):
+        raise ValueError("--iosxe-timeout and --iosxe-budget require --iosxe.")
+    command_timeout = (
+        request.iosxe_timeout
+        if request.iosxe_timeout is not None
+        else iosxe.DEFAULT_COMMAND_TIMEOUT
+    )
+    budget = request.iosxe_budget if request.iosxe_budget is not None else iosxe.DEFAULT_BUDGET
+    if request.iosxe:
+        validate_iosxe_timeouts(command_timeout, budget)
     plan = _resolve_runtime_plan(request, netbox_client_factory=resolved_netbox_factory)
     resolved = plan.target
     logger.info(
@@ -217,6 +239,18 @@ def run_incident_pack(
         plan.ports,
         plan.workers,
     )
+
+    def collect_device() -> Dict[str, Any]:
+        if progress_callback is not None:
+            progress_callback("iosxe_started", {})
+        try:
+            collector = iosxe.collect_iosxe if iosxe_collector is None else iosxe_collector
+            return collector(
+                resolved.address, mock=False, command_timeout=command_timeout, budget=budget
+            )
+        except Exception:
+            # Driver or injected collector exceptions may contain session transcripts.
+            return iosxe.empty_iosxe_report(status="failed", error_type="collector_error")
 
     common = {
         "target": resolved.address,
@@ -234,6 +268,10 @@ def run_incident_pack(
             evidence = mock_builder(**common)
         else:
             evidence = mock_builder(**common, scenario=scenario)
+        if request.iosxe:
+            evidence["device_evidence"] = iosxe.empty_iosxe_report(
+                status="skipped", error_type="mock_mode"
+            )
     else:
         live_kwargs: Dict[str, Any] = {
             "non_interactive": request.non_interactive,
@@ -241,13 +279,32 @@ def run_incident_pack(
         }
         if progress_callback is not None:
             live_kwargs["progress_callback"] = progress_callback
-        evidence = live_collector(**live_kwargs)
+        if request.iosxe and live_collector is collect_live_evidence and plan.workers > 1:
+            # One shared pool. The SSH task never submits or waits on host work.
+            with ThreadPoolExecutor(
+                max_workers=plan.workers, thread_name_prefix="incident"
+            ) as pool:
+                device = pool.submit(collect_device)
+                evidence = live_collector(**live_kwargs, executor=pool)
+                evidence["device_evidence"] = device.result()
+        else:
+            # Preserve the original call signature for injected host collectors.
+            evidence = live_collector(**live_kwargs)
+            if request.iosxe:
+                evidence["device_evidence"] = collect_device()
 
     # Redact recognizable credential content before validation or any external handoff.
     evidence = sanitize_report(evidence)
     validate_report(evidence)
 
     exit_code = 0
+    if request.iosxe:
+        status = evidence["device_evidence"]["status"]
+        if progress_callback is not None:
+            event = "iosxe_skipped" if request.mock else "iosxe_completed"
+            progress_callback(event, {"status": status})
+        if status in ("partial", "failed"):
+            exit_code = 1
     if request.azure_vm_resource_id:
         try:
             azure = resolved_azure_factory(AzureSettings.from_env())
@@ -257,7 +314,7 @@ def run_incident_pack(
                 "status": "enriched",
                 "resource": context.name,
             }
-            logger.info("Enriched report from Azure VM=%s", context.name)
+            logger.info("Enriched report from Azure VM=%s", redact_secret_text(context.name))
         except AzureError as error:
             evidence.setdefault("integrations", {})["azure"] = {
                 "status": "failed",
@@ -267,6 +324,10 @@ def run_incident_pack(
             exit_code = 1
 
     if request.servicenow_update:
+        # Azure context and diagnostics arrived after the initial validation.
+        if request.azure_vm_resource_id:
+            evidence = sanitize_report(evidence)
+            validate_report(evidence)
         try:
             notes = build_markdown(evidence, md_max_lines=request.md_max_lines)
             client = resolved_servicenow_factory(ServiceNowSettings.from_env())
@@ -277,12 +338,13 @@ def run_incident_pack(
             }
             logger.info("Updated ServiceNow incident=%s", incident.number)
         except ServiceNowError as error:
+            status = "uncertain" if isinstance(error, ServiceNowDeliveryUncertain) else "failed"
             evidence.setdefault("integrations", {})["servicenow"] = {
-                "status": "failed",
+                "status": status,
                 "incident": request.servicenow_update.strip().upper(),
                 "error": str(error),
             }
-            logger.error("ServiceNow update failed: %s", redact_secret_text(str(error)))
+            logger.error("ServiceNow update %s: %s", status, redact_secret_text(str(error)))
             exit_code = 1
 
     # Integrations mutate the report, so sanitize and enforce the contract again.

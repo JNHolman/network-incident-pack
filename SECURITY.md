@@ -20,6 +20,12 @@ Credentials and access tokens must be supplied through environment variables. Do
 
 The report layer rejects known secret-bearing keys and redacts recognizable authorization/password/token patterns from report text and integration error bodies. This is defense in depth; it is not a guarantee that arbitrary sensitive data can never appear in raw command output. Review reports before sharing them publicly.
 
+## Cisco IOS-XE
+
+SSH requires explicit `--iosxe` opt-in. Verify the target's host key independently and provision it in the user's known_hosts file or the file specified by `IOSXE_KNOWN_HOSTS`. Unknown and changed keys are rejected. Use an account restricted to the three diagnostic commands and Netmiko's session-only terminal width and paging commands. The collector never enters enable or configuration mode.
+
+Supply `IOSXE_USERNAME` and exactly one of `IOSXE_PASSWORD` or `IOSXE_KEY_FILE` through the environment. Use `IOSXE_KEY_PASSPHRASE` only with an encrypted key. The collector disables agent and implicit key discovery. Keep local reports private because they can contain network topology. The device collector discards raw output. Only device counts, status and fixed diagnostic codes are rendered for work notes. Existing host command output remains part of those notes.
+
 ## External integrations
 
 - NetBox integration is read-only.
@@ -43,3 +49,9 @@ Host and integration endpoint validation is intended to prevent accidental optio
 ## Release hygiene
 
 Release ZIPs are built with `git archive`, not by compressing a working directory. This keeps `.git`, virtual environments, Python caches, build metadata, generated reports, and other local artifacts out of distributable source archives. CI verifies the built archive before merge.
+
+## Multi-device snapshots and investigations
+
+Use only explicitly authorized inventory entries, with one shared read-only SSH credential and preverified host keys for each target. Check inventory freshness before selecting a baseline. NetBox enrichment uses verified HTTPS, the configured origin and read-only DCIM requests. A peer in NetBox never authorizes an SSH connection.
+
+Treat JSON and Markdown as sensitive infrastructure data. The default output folder is `incident-pack-private`. On POSIX, use an owner-only directory (0700) and private files (0600). On other platforms provision equivalent owner-only ACLs. Publication requires a local filesystem supporting hard links and fails on name collisions. Keep artifacts outside shared folders and repositories. Restrict retention and remove them according to local policy. No investigation data is sent to ServiceNow.

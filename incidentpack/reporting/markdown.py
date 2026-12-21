@@ -6,6 +6,40 @@ from typing import Any, Dict, List
 
 DEFAULT_MD_MAX_LINES = 40
 
+
+def _device_summary(device: Dict[str, Any]) -> List[str]:
+    """Render counts and validated codes only, including for ServiceNow notes."""
+    lines = ["## Cisco IOS-XE", f"- Collection: **{device['status'].upper()}**"]
+    if device["error_type"]:
+        lines.append(f"- Reason: `{device['error_type']}`")
+    for key, label in (("interfaces", "Interfaces"), ("routes", "IPv4 routes"), ("bgp", "BGP")):
+        section = device[key]
+        items = section["items"]
+        if section["status"] != "success":
+            detail = section["error_type"] or section["status"]
+        elif key == "interfaces":
+            disabled = sum(i["admin_state"] == "down" for i in items)
+            down = sum(i["admin_state"] == "up" and i["oper_state"] == "down" for i in items)
+            errors = sum(
+                any(i[k] for k in ("input_errors", "output_errors", "crc_errors", "output_drops"))
+                for i in items
+            )
+            detail = (
+                f"{len(items)} total, {disabled} administratively down, {down} link down, "
+                f"{errors} with nonzero cumulative errors or drops"
+            )
+        elif key == "routes":
+            prefixes = {r["prefix"] for r in items}
+            default = "present" if "0.0.0.0/0" in prefixes else "absent"
+            detail = f"{len(prefixes)} prefixes, {len(items)} paths, default route {default}"
+        else:
+            established = sum(p["state"] == "established" for p in items)
+            zero = sum(p["prefixes_received"] == 0 for p in items)
+            detail = f"{established}/{len(items)} established, {zero} with zero prefixes"
+        lines.append(f"- {label}: {detail}")
+    return [*lines, ""]
+
+
 def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_LINES) -> str:
     """Convert evidence dict to Markdown format (ServiceNow-ready)."""
     meta = evidence["meta"]
@@ -108,6 +142,9 @@ def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_
         lines.append(f"- TCP checks: **{tcp_ok}/{tcp_total} connected**")
         lines.append(f"- Parser errors: **{parser_errors}**")
         lines.append("")
+
+    if "device_evidence" in evidence:
+        lines.extend(_device_summary(evidence["device_evidence"]))
 
     lines.append("## Context")
     for key in ["impact", "symptoms", "scope", "recent_changes", "actions_taken"]:

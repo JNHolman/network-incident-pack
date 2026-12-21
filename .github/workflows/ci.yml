@@ -14,8 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
+        profile: [base, cisco]
 
     steps:
       - name: Check out repository
@@ -28,8 +30,18 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install project and runtime dependencies
-        run: python -m pip install -e .
+      - name: Install and verify ${{ matrix.profile }} dependencies
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          if [ "$PROFILE" = cisco ]; then
+            python -m pip install -e ".[cisco]"
+            python -c "from netmiko.cisco.cisco_ios import CiscoIosSSH"
+          else
+            python -m pip install -e .
+            python -c "from importlib.util import find_spec; assert find_spec('netmiko') is None"
+          fi
+          python -m pip check
 
       - name: Verify tracked-file release hygiene
         shell: bash
@@ -50,6 +62,21 @@ jobs:
       - name: Run unit and CLI smoke tests
         run: python -m unittest discover -s tests -v
 
+      - name: Verify installed IOS-XE mock mode skips SSH
+        run: |
+          out=$(mktemp -d)
+          incident-pack --target 192.0.2.10 --iosxe --mock --non-interactive --out-dir "$out"
+          python - "$out" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          (report,) = Path(sys.argv[1]).glob("*.json")
+          device = json.loads(report.read_text(encoding="utf-8"))["device_evidence"]
+          assert device["status"] == "skipped" and device["error_type"] == "mock_mode"
+          assert report.with_suffix(".md").is_file()
+          PY
+
       - name: Run deterministic CLI smoke scenario
         run: |
           mkdir -p /tmp/incident-pack-ci
@@ -60,6 +87,7 @@ jobs:
           test -n "$(find /tmp/incident-pack-ci -name '*.md' -print -quit)"
 
       - name: Run live loopback success/failure matrix
+        if: matrix.profile == 'base'
         run: python -m lab.live_demo --out-dir /tmp/incident-pack-live-demo
 
   quality:

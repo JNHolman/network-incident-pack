@@ -132,18 +132,10 @@ def evaluate_health(evidence: Mapping[str, Any]) -> HealthSummary:
             for name in ("dns", "tcp")
             if components[name]["status"] != "unknown"
         }
-        local_blocker = (
-            reachability != "healthy"
-            and (
-                components["interfaces"]["status"] == "failed"
-                or components["routes"]["status"] in {"failed", "degraded"}
-            )
-        )
         if (
             reachability == "degraded"
             or "failed" in target_impact_statuses
             or "degraded" in target_impact_statuses
-            or local_blocker
         ):
             status = "degraded"
         else:

@@ -97,9 +97,20 @@ That distinction is intentional: the repository does not claim live validation t
 
 ## Integration validation
 
+### Cisco IOS-XE
+
+The CI matrix pairs Python 3.10, 3.11 and 3.12 with two clean installation profiles. Both run the full test suite and verify that the installed CLI produces a skipped device section with `--iosxe --mock`.
+
+| Profile | Dependency check | Coverage |
+| --- | --- | --- |
+| Base | `python -m pip install -e .` leaves Netmiko absent | Host diagnostics, loopback demo, fixture parsing, mock isolation, missing-extra behavior and partial reports |
+| Cisco | `python -m pip install -e ".[cisco]"` makes the IOS driver importable | The same unit and CLI suite plus driver-specific tests using simulated SSH, including key rejection and read timeouts |
+
+The [4.0.0 lab results](RELEASE-4.0.0.md#validation) cover a three-router CML run on IOS-XE 17.15.01a. All 18 investigations replayed from sanitized snapshots with the same JSON, Markdown and exit codes. See the [lab procedure](IOSXE_LAB.md) for additional checks and the [remaining limitations](RELEASE-4.0.0.md#limits-of-the-evidence) before generalizing to other platforms.
+
 ### NetBox
 
-The read-only integration is covered by HTTP contract tests and target-resolution tests. The repository does not claim validation against a production organization's NetBox environment.
+A temporary NetBox 4.2.9 instance served the real HTTPS API to the investigation workflow. Only the IOS-XE reads were replaced with approved CML evidence. Two reciprocal links supported branch impact through core. An absent device ID suppressed that inference. No production NetBox instance was used.
 
 ### ServiceNow
 

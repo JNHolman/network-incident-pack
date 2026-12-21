@@ -1,0 +1,3 @@
+GigabitEthernet1 is up, line protocol is up
+  Hardware is CSR vNIC
+GigabitEthernet2 is up, line protocol

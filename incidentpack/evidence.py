@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import platform
+from concurrent.futures import Executor
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from incidentpack.collectors.host import run_host_commands
@@ -240,8 +241,6 @@ def mock_evidence(
     evidence["neighbors"] = parse_neighbor_command_result(evidence["commands"][2], os_name=MOCK_OS)
     evidence["ping"] = parse_ping_command_result(evidence["commands"][3])
     evidence["traceroute"] = parse_traceroute_command_result(evidence["commands"][4], target=target)
-    evidence["health"] = evaluate_health(evidence)
-    evidence["collection_summary"] = build_collection_summary(evidence)
     return apply_mock_scenario(evidence, scenario)
 
 
@@ -277,6 +276,7 @@ def collect_live_evidence(
     tcp_attempts: int = DEFAULT_TCP_ATTEMPTS,
     max_workers: int = DEFAULT_MAX_WORKERS,
     progress_callback: Optional[ProgressCallback] = None,
+    executor: Optional[Executor] = None,
 ) -> Dict[str, Any]:
     """Collect live host-side evidence with bounded concurrency for independent checks."""
     host = platform.node() or "unknown-host"
@@ -323,6 +323,8 @@ def collect_live_evidence(
         "timeout": timeout,
         "max_workers": max_workers,
     }
+    if executor is not None:
+        host_kwargs["executor"] = executor
     if progress_callback is not None:
         host_kwargs["progress_callback"] = host_progress
     command_results = run_host_commands(commands, **host_kwargs)
@@ -344,6 +346,8 @@ def collect_live_evidence(
         "max_attempts": tcp_attempts,
         "max_workers": max_workers,
     }
+    if executor is not None:
+        tcp_kwargs["executor"] = executor
     if progress_callback is not None:
         tcp_kwargs["progress_callback"] = tcp_progress
     tcp_results = run_tcp_checks(target, ports, **tcp_kwargs)

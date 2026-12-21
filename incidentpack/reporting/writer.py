@@ -7,8 +7,9 @@ import json
 import os
 import re
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Iterator, Mapping, Optional
 
 from .markdown import build_markdown
 from .schema import sanitize_report, validate_report
@@ -21,20 +22,45 @@ def sanitize_filename_component(value: str, default: str = "host") -> str:
     return cleaned or default
 
 
+def _report_exists(base: str) -> bool:
+    # Append extensions just as the writer does. Hostnames can contain dots.
+    return os.path.lexists(f"{base}.json") or os.path.lexists(f"{base}.md")
+
+
 def choose_output_base(out_dir: str, host: str, timestamp: Optional[str] = None) -> str:
-    """Return a unique output base path, adding a numeric suffix if needed."""
+    """Suggest an unused output base without reserving it."""
     stamp = timestamp or dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     safe_host = sanitize_filename_component(host)
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
 
     base_name = f"incident_pack_{safe_host}_{stamp}"
-    candidate = directory / base_name
+    candidate = str(directory / base_name)
     suffix = 1
-    while candidate.with_suffix(".json").exists() or candidate.with_suffix(".md").exists():
-        candidate = directory / f"{base_name}_{suffix:02d}"
+    while _report_exists(candidate) or os.path.lexists(f"{candidate}.lock"):
+        candidate = str(directory / f"{base_name}_{suffix:02d}")
         suffix += 1
-    return str(candidate)
+    return candidate
+
+
+@contextmanager
+def _reserve_output_base(out_dir: str, host: str) -> Iterator[str]:
+    """Hold one exclusive reservation across both per-file replacements."""
+    while True:
+        base = choose_output_base(out_dir, host)
+        lock = Path(f"{base}.lock")
+        try:
+            lock.touch(exist_ok=False)
+        except FileExistsError:
+            continue
+        try:
+            # A previous writer may have finished between selection and reservation.
+            if _report_exists(base):
+                continue
+            yield base
+            return
+        finally:
+            lock.unlink()
 
 
 def _atomic_write_text(path: Path, content: str) -> None:
@@ -50,10 +76,10 @@ def _atomic_write_text(path: Path, content: str) -> None:
             suffix=".tmp",
             delete=False,
         ) as handle:
+            temp_path = Path(handle.name)
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-            temp_path = Path(handle.name)
         os.replace(temp_path, path)
     finally:
         if temp_path is not None and temp_path.exists():
@@ -68,14 +94,13 @@ def write_outputs(
     validate_report(safe_evidence)
     meta = safe_evidence["meta"]
     host = str(meta.get("host", "host")) if isinstance(meta, Mapping) else "host"
-    base = choose_output_base(out_dir, host)
-    json_path = Path(f"{base}.json")
-    md_path = Path(f"{base}.md")
-
     json_text = json.dumps(safe_evidence, indent=2, sort_keys=False) + "\n"
     markdown_text = build_markdown(dict(safe_evidence), md_max_lines=md_max_lines)
 
-    _atomic_write_text(json_path, json_text)
-    _atomic_write_text(md_path, markdown_text)
+    with _reserve_output_base(out_dir, host) as base:
+        json_path = Path(f"{base}.json")
+        md_path = Path(f"{base}.md")
+        _atomic_write_text(json_path, json_text)
+        _atomic_write_text(md_path, markdown_text)
 
     return {"json": str(json_path), "md": str(md_path)}

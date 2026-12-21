@@ -1,7 +1,10 @@
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
+from unittest import mock
 
 import incident_pack
 from incidentpack.reporting import (
@@ -15,6 +18,60 @@ from incidentpack.reporting import (
 
 
 class ReportingTests(unittest.TestCase):
+    def test_concurrent_writers_keep_dotted_host_report_pairs_distinct(self):
+        count = 8
+        ready = Barrier(count, timeout=10)
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch(
+            "incidentpack.reporting.writer.dt"
+        ) as clock:
+            clock.datetime.now.return_value.strftime.return_value = "20261220_120000"
+            base = Path(tmpdir) / "incident_pack_host.lan_20261220_120000"
+            previous = [Path(f"{base}.md"), Path(f"{base}_01.json")]
+            for path in previous:
+                path.write_text("prior report")
+
+            def publish(index):
+                target = f"host-{index}.example.test"
+                evidence = incident_pack.mock_evidence(target, None, [443])
+                evidence["meta"]["host"] = "host.lan"
+                ready.wait()
+                return target, write_outputs(evidence, tmpdir, md_max_lines=10)
+
+            with ThreadPoolExecutor(max_workers=count) as pool:
+                reports = list(pool.map(publish, range(count)))
+            self.assertEqual(len({paths["json"] for _, paths in reports}), count)
+            for target, paths in reports:
+                json_path, md_path = Path(paths["json"]), Path(paths["md"])
+                self.assertEqual(json_path.stem, md_path.stem)
+                self.assertEqual(json.loads(json_path.read_text())["meta"]["target"], target)
+                self.assertIn(target, md_path.read_text())
+            for path in previous:
+                self.assertEqual(path.read_text(), "prior report")
+            self.assertEqual(len(list(Path(tmpdir).iterdir())), count * 2 + len(previous))
+
+    def test_failed_write_releases_reservation_and_temporary_file(self):
+        evidence = incident_pack.mock_evidence("localhost", None, [])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with mock.patch("incidentpack.reporting.writer.os.fsync", side_effect=OSError("full")):
+                with self.assertRaisesRegex(OSError, "full"):
+                    write_outputs(evidence, tmpdir, md_max_lines=10)
+            self.assertEqual(list(Path(tmpdir).iterdir()), [])
+
+    def test_completed_report_between_selection_and_reservation_is_preserved(self):
+        evidence = incident_pack.mock_evidence("localhost", None, [])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = str(Path(tmpdir) / "incident_pack_host.lan_20261220_120000")
+            prior = Path(f"{base}.json")
+            prior.write_text("previous")
+            with mock.patch(
+                "incidentpack.reporting.writer.choose_output_base",
+                side_effect=[base, f"{base}_01"],
+            ):
+                paths = write_outputs(evidence, tmpdir, md_max_lines=10)
+            self.assertEqual(prior.read_text(), "previous")
+            self.assertEqual(paths["json"], f"{base}_01.json")
+            self.assertEqual(list(Path(tmpdir).glob("*.lock")), [])
+
     def test_collection_summary_counts_collection_quality_not_health(self):
         evidence = incident_pack.mock_evidence("10.20.30.40", None, [443, 22])
         evidence["commands"][0]["ok"] = False

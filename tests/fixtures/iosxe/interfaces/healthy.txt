@@ -1,0 +1,9 @@
+GigabitEthernet1 is up, line protocol is up
+  Hardware is CSR vNIC, address is 0200.0000.0001 (bia 0200.0000.0001)
+  Description: PRIVATE-TRANSCRIPT-MARKER
+  Full Duplex, 1000Mbps, link type is auto, media type is Virtual
+  Input queue: 0/375/0/0 (size/max/drops/flushes); Total output drops: 0
+     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored
+     0 output errors, 0 collisions, 0 interface resets
+Loopback0 is up, line protocol is up (spoofing)
+  Hardware is Loopback
