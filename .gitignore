@@ -31,3 +31,9 @@ incident_pack_*.json
 incident_pack_*.md
 incident_pack_*.lock
 lab-output/
+
+# Local multi-device captures and investigation reports
+incident-pack-private/
+snapshot-*.json
+investigation-*.json
+investigation-*.md

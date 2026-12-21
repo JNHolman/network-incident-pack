@@ -49,3 +49,9 @@ Host and integration endpoint validation is intended to prevent accidental optio
 ## Release hygiene
 
 Release ZIPs are built with `git archive`, not by compressing a working directory. This keeps `.git`, virtual environments, Python caches, build metadata, generated reports, and other local artifacts out of distributable source archives. CI verifies the built archive before merge.
+
+## Multi-device snapshots and investigations
+
+Use only explicitly authorized inventory entries, with one shared read-only SSH credential and preverified host keys for each target. Check inventory freshness before selecting a baseline. NetBox enrichment uses verified HTTPS, the configured origin and read-only DCIM requests. A peer in NetBox never authorizes an SSH connection.
+
+Treat JSON and Markdown as sensitive infrastructure data. The default output folder is `incident-pack-private`. On POSIX, use an owner-only directory (0700) and private files (0600). On other platforms provision equivalent owner-only ACLs. Publication requires a local filesystem supporting hard links and fails on name collisions. Keep artifacts outside shared folders and repositories. Restrict retention and remove them according to local policy. No investigation data is sent to ServiceNow.

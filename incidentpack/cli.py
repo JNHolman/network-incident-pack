@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from typing import Optional, Sequence
 
 from incidentpack import __version__
@@ -36,7 +37,8 @@ from incidentpack.validation import (
 def build_arg_parser() -> argparse.ArgumentParser:
     """Create the public CLI without embedding application workflow logic."""
     parser = argparse.ArgumentParser(
-        description="Generate a standardized incident evidence pack (JSON + Markdown)."
+        description="Generate a standardized incident evidence pack (JSON + Markdown).",
+        epilog="Multi-device commands: snapshot, investigate, compare. Use COMMAND --help."
     )
     parser.add_argument(
         "--version", action="version", version=f"network-incident-pack {__version__}"
@@ -169,8 +171,86 @@ def _request_from_args(args: argparse.Namespace) -> IncidentPackRequest:
     )
 
 
+def _investigation_cli(command, argv):
+    from incidentpack.collectors import iosxe
+    from incidentpack.investigation_scenarios import SCENARIOS, scenario_snapshot
+    from incidentpack.reporting.incident import investigate, write_investigation
+    from incidentpack.reporting.snapshot import load_snapshot, private_directory, publish
+    from incidentpack.snapshot import collect, incomplete
+
+    parser = argparse.ArgumentParser(prog=f"incident-pack {command}", allow_abbrev=False)
+    parser.add_argument("--out-dir", default="./incident-pack-private")
+    if command != "snapshot":
+        parser.add_argument("--baseline", required=command == "compare")
+    if command == "compare":
+        parser.add_argument("--current", required=True)
+    else:
+        parser.add_argument("--config", required=command == "snapshot")
+        parser.add_argument("--netbox-topology", action="store_true")
+        parser.add_argument("--workers", type=int)
+        parser.add_argument("--iosxe-timeout", type=int, default=iosxe.DEFAULT_COMMAND_TIMEOUT)
+        parser.add_argument("--iosxe-budget", type=int, default=iosxe.DEFAULT_BUDGET)
+        parser.add_argument("--mock", action="store_true")
+        if command == "investigate":
+            parser.add_argument("--mock-scenario", choices=SCENARIOS)
+    args = parser.parse_args(argv)
+    demo = command == "investigate" and args.mock and not args.config and not args.baseline
+    if command == "investigate" and not demo:
+        if not args.config or not args.baseline or args.mock_scenario:
+            parser.error("Use --config and --baseline, or --mock with an optional --mock-scenario.")
+    try:
+        if demo:
+            baseline = scenario_snapshot("healthy")
+            current = scenario_snapshot(args.mock_scenario or "healthy")
+        elif command != "snapshot":
+            baseline = load_snapshot(args.baseline)
+            if command == "compare":
+                current = load_snapshot(args.current)
+            elif baseline["mode"] != ("mock" if args.mock else "live"):
+                parser.error("Baseline mode differs from the requested capture.")
+        directory = private_directory(args.out_dir)
+        if command != "compare":
+            if demo:
+                print(publish(directory / f"snapshot-{baseline['capture_id']}.json", baseline))
+            else:
+                current = collect(
+                    args.config,
+                    workers=args.workers,
+                    timeout=args.iosxe_timeout,
+                    budget=args.iosxe_budget,
+                    netbox=args.netbox_topology,
+                    mock=args.mock,
+                )
+            print(publish(directory / f"snapshot-{current['capture_id']}.json", current))
+            if command == "snapshot":
+                counts = current["coverage"]
+                print(
+                    f"{current['mode']} · {counts['success']}/{counts['requested']} complete · "
+                    f"topology {current['topology']['status']}"
+                )
+                return int(incomplete(current))
+        report = investigate(baseline, current)
+        paths = write_investigation(directory, report)
+        print(
+            f"{report['mode']} · {report['severity'].upper()} · "
+            f"{len(report['observations'])} observations · {len(report['probable_causes'])} possible causes"
+        )
+        print(*paths, sep="\n")
+        return report["exit_code"]
+    except (ValueError, RecursionError):
+        parser.error("Invalid inventory, collection limits, or incompatible snapshot inputs.")
+    except OSError:
+        print(
+            "Snapshot input or private output failed. Check paths and permissions.", file=sys.stderr
+        )
+        return 1
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Parse CLI input, delegate the workflow, and render only terminal-facing output."""
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("snapshot", "investigate", "compare"):
+        return _investigation_cli(argv[0], argv[1:])
     parser = build_arg_parser()
     args = parser.parse_args(argv)
     configure_logging(args.log_level)

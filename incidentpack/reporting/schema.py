@@ -203,7 +203,7 @@ def _valid_device_item(section: str, item: Mapping[str, Any]) -> bool:
     )
 
 
-def _validate_device(device: Mapping[str, Any], *, mock: bool) -> None:
+def validate_device(device: Mapping[str, Any], *, mock: bool) -> None:
     """Validate the optional IOS-XE extension without changing host schema v2."""
 
     def check(condition: bool) -> None:
@@ -282,7 +282,7 @@ def validate_report(evidence: Mapping[str, Any]) -> None:
     if "device_evidence" in evidence:
         if meta["mode"] not in ("live", "mock"):
             raise ReportValidationError("IOS-XE evidence requires a live or mock report.")
-        _validate_device(_require_mapping(evidence, "device_evidence"), mock=meta["mode"] == "mock")
+        validate_device(_require_mapping(evidence, "device_evidence"), mock=meta["mode"] == "mock")
 
     health_status = str(health.get("status") or "")
     reachability = str(health.get("reachability") or "")

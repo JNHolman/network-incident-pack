@@ -53,3 +53,11 @@ Use offline fixtures for malformed and truncated tables, timeouts and CRC errors
 For each case record the snapshot, expected state, observed status and exit code, elapsed time, evidence references, and a verdict of pass, fail or untested. Compare JSON and Markdown against the same capture. Verify summaries contain counts and fixed diagnostic codes only for the device section. Never attach unsanitized topology, command transcripts, key material or credentials to a ticket or pull request.
 
 A passing lab run requires agreement with independent observations, no unexpected commands or configuration differences, no leaked secrets and no orphaned SSH sessions. Document any image-specific gaps before claiming compatibility. Restore snapshots, revoke temporary access and remove disposable trust files and reports according to the lab's retention policy.
+
+## Additional 4.0 validation after lab authorization
+
+1. Use two approved routers with verified keys, known interface names and an independently verified direct NetBox link. Keep all other inventory entries outside the selection.
+2. Follow the [investigation guide](INVESTIGATION.md). Record a healthy baseline, then compare worker limits 1 and 2. Verify per-device timestamps, distinct sessions, coverage and command logs.
+3. Have the lab owner provide isolated snapshots for BGP loss, a removed route, a failed interface and increasing errors. Verify each confirmed change against the console. Use a third downstream router or the offline downstream fixture for propagation and alternate-path checks.
+4. Deny one command and separately make one router unavailable. Expect exit 1, preserved successful sections and no fabricated missing routes. Repeat without NetBox, with a stale mapping and with untrusted host keys.
+5. Replay the saved captures offline and compare findings, confidence and evidence references. Check permissions, confirm the baseline is unchanged and follow the cleanup procedure above. Record image and API compatibility separately from fixture results.

@@ -11,6 +11,16 @@ During an incident, engineers can lose valuable time repeating those checks, int
 
 The goal is not to replace an engineer. It is to reduce repetitive first-pass work, make the evidence easier to interpret, and give the next person a consistent incident handoff.
 
+## Multi-device investigation in 4.0
+
+Run a synthetic incident without SSH, NetBox, or credentials.
+
+```bash
+incident-pack investigate --mock --mock-scenario downstream
+```
+
+This example returns 3 because it detects actionable changes. The private output directory contains the two snapshots, structured findings and a short Markdown report. See the [investigation guide](docs/INVESTIGATION.md) for live capture, offline comparison, interpretation and limitations.
+
 ## Azure validation
 
 Network Incident Pack was tested against a deployed Azure Ubuntu VM from an external macOS client, covering a listening HTTP service, a port with no listener, and an NSG-blocked port. In the ARM-enriched incident run, the tool classified the incident as **DEGRADED**, with reachability **HEALTHY**, and retrieved VM, NIC, VNet, subnet, and NSG metadata through the Azure Resource Manager (ARM) API.

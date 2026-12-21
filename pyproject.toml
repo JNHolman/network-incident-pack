@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "network-incident-pack"
-version = "3.0.0"
-description = "Host-side network incident evidence collection and operational workflow automation"
+version = "4.0.0"
+description = "Host diagnostics, read-only IOS-XE snapshots and multi-device incident investigation"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
