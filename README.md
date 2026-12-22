@@ -10,7 +10,7 @@ I built Network Incident Pack to automate that process. It collects network evid
 
 The project combines Python automation, Cisco network infrastructure, routing analysis, cloud diagnostics and enterprise integrations.
 
-In a live Cisco lab, it completed a routing failure investigation across three routers in **1.53 seconds**.
+In a live Cisco lab, the tool collected evidence from three routers, analyzed the changes and generated an incident report in **1.53 seconds** after the fault was established.
 
 ## Investigating a network outage
 
@@ -42,28 +42,30 @@ The important distinction is that the branch router was still communicating with
 
 The investigation identified the core BGP peer loss as a possible explanation for its missing route, with low confidence. Establishing the potential downstream dependency required additional information about how the routers were connected.
 
+**[Read the actual live investigation report](examples/investigation/live-bgp-loss.md)** — the original sanitized Markdown output from the v4.0.0 evidence archive.
+
 ## Connecting related failures
 
-A list of individual failures is useful, but engineers also need to understand whether those failures are related.
+Two routers losing the same route does not necessarily mean one caused the other to lose it. I integrated NetBox, a network inventory platform that documents devices and their connections, to help establish that relationship.
 
-I integrated NetBox, a network inventory and infrastructure management platform, to provide topology information for that analysis.
+In this lab, the branch relied on a route through the core. When both routers lost that route, NetBox helped the tool establish a possible connection between the two failures.
 
-Using recorded Cisco lab captures and a live NetBox 4.2.9 API, I verified the correlation workflow against three routers, 13 interfaces, eight IP assignments and two reciprocal network links.
-
-Before the failure, the branch router’s routing table showed a path to `203.0.113.0/24` through the core router at `192.0.2.5`. The correlation engine matched that address to the core router, verified the documented connection and identified that both routers had lost the same route.
+For this separate test, I combined recorded Cisco lab captures with a live NetBox 4.2.9 API. The inventory matched three routers, 13 interfaces, eight IP assignments and two reciprocal network links. Before the failure, the branch router’s routing table showed `203.0.113.0/24` through next hop `192.0.2.5`. The correlation engine matched that address to the core router and verified the documented link.
 
 The resulting investigation reported:
 
 > branch may have lost reachability to 203.0.113.0/24 via core (medium confidence, F0003, F0001)
 
-I repeated the investigation with an unmatched device identifier to evaluate how the tool handles incomplete inventory.
+The confidence level describes how strongly the evidence supports the conclusion. The finding IDs (F0003 and F0001) point to the specific route changes in the report.
+
+I then removed a valid inventory match to see whether the tool would still make that connection with incomplete information.
 
 | Investigation result | Complete topology | Partial topology |
 |---|---|---|
 | Core BGP peer loss as possible cause | Medium confidence | Low confidence |
 | Potential downstream branch impact | Identified | Suppressed |
 | Topology coverage | Complete | Partial |
-| Exit code | 3 | 1 |
+| Exit code | 3 — actionable findings | 1 — incomplete coverage |
 
 The tool withheld the downstream conclusion when it could no longer verify the relationship between the devices. It also identified the missing inventory coverage.
 
@@ -172,9 +174,9 @@ Not every unavailable application is caused by a network outage.
 
 A server can be reachable while an individual service is unavailable. I designed the host diagnostic workflow to evaluate network reachability, service health and collection quality independently.
 
-![Live host diagnostic demonstration](assets/network-incident-pack-demo.gif)
+<img src="assets/network-incident-pack-demo.gif" alt="Live local diagnostic: one TCP port connects, another refuses the connection; reachability remains healthy while service health is degraded" width="720">
 
-In the live local demonstration, a TCP connection refusal identifies an unavailable service while confirming a response at the transport layer.
+The demo tests two local services: one accepts the connection, the other refuses it. The host remains reachable, but the report identifies the service failure and marks overall health as degraded.
 
 ### Azure infrastructure
 
@@ -250,7 +252,14 @@ All nine hosted checks on the merged release tree passed.
 
 ## Getting started
 
-Python 3.10 or later is required.
+Install Python 3.10 or later, then clone the repository and open its directory:
+
+```bash
+git clone https://github.com/JNHolman/network-incident-pack.git
+cd network-incident-pack
+```
+
+Alternatively, extract the source ZIP from [release v4.0.0](https://github.com/JNHolman/network-incident-pack/releases/tag/v4.0.0) and run the commands from the extracted source directory.
 
 ### Run an offline investigation
 
@@ -290,7 +299,7 @@ Follow the [authorized capture guide](docs/INVESTIGATION.md#authorized-capture) 
 | Category | Resources |
 |---|---|
 | Engineering and architecture | [Engineering decisions](docs/ENGINEERING.md) · [Investigation guide](docs/INVESTIGATION.md) |
-| Examples and demonstrations | [Synthetic network investigation](examples/investigation/downstream.md) · [Synthetic partial collection](examples/investigation/partial.md) · [Synthetic host report](examples/sample_output.md) |
+| Examples and demonstrations | [Live BGP investigation report](examples/investigation/live-bgp-loss.md) · [Synthetic network investigation](examples/investigation/downstream.md) · [Synthetic partial collection](examples/investigation/partial.md) · [Synthetic host report](examples/sample_output.md) |
 | Validation and release evidence | [Validation results](docs/VALIDATION.md) · [Cisco lab guide](docs/IOSXE_LAB.md) · [Azure evidence](examples/azure_validation.md) · [Release documentation](docs/RELEASE-4.0.0.md) |
 | Security and usage | [Security policy](SECURITY.md) · [Authorized capture](docs/INVESTIGATION.md#authorized-capture) |
 
