@@ -10,6 +10,7 @@ from incidentpack import __version__
 from incidentpack.application import (
     DEFAULT_MD_MAX_LINES,
     IncidentPackRequest,
+    ReportOutputError,
     run_incident_pack,
 )
 from incidentpack.config import ConfigurationError
@@ -257,6 +258,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     try:
         result = run_incident_pack(_request_from_args(args))
+    except ReportOutputError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     except (
         AzureError,
         ConfigurationError,

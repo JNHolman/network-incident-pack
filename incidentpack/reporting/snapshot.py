@@ -115,6 +115,7 @@ def _validate_topology(topology, devices, start, end, mode):
     selected = {d["netbox_id"] for d in devices if states[d["name"]] in ("complete", "partial")}
     check(None not in selected)
     seen = set()
+    names = set()
     for pair in links:
         check(isinstance(pair, list) and len(pair) == 2)
         for endpoint in pair:
@@ -124,6 +125,9 @@ def _validate_topology(topology, devices, start, end, mode):
             name = endpoint["name"]
             check(isinstance(name, str) and 0 < len(name) <= 128 and name.isprintable())
             check(redact_secret_text(name) == name)
+            identity = (endpoint["device_id"], name)
+            check(identity not in names)
+            names.add(identity)
         check(any(side["device_id"] in selected for side in pair))
         key = tuple(side["interface_id"] for side in pair)
         check(key[0] < key[1] and not seen.intersection(key))

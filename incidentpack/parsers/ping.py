@@ -25,6 +25,7 @@ class PingResult(TypedDict):
 _UNIX_PACKET_RE = re.compile(
     r"(?P<sent>\d+)\s+packets transmitted,\s*"
     r"(?P<received>\d+)\s+(?:packets )?received,\s*"
+    r"(?:\+\d+ errors?,\s*)?"
     r"(?P<loss>[\d.]+)%\s+packet loss",
     re.IGNORECASE,
 )

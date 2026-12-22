@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 from typing import List, Sequence
 from urllib.parse import urlsplit
@@ -80,7 +81,7 @@ def validate_tcp_attempts(value: int) -> None:
 
 def validate_tcp_timeout(value: float) -> None:
     """Validate bounded TCP connect timeout."""
-    if value <= 0:
+    if not math.isfinite(value) or value <= 0:
         raise ValueError("--tcp-timeout must be greater than 0.")
     if value > MAX_TCP_TIMEOUT_SECONDS:
         raise ValueError(

@@ -9,8 +9,6 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 import requests
 
-from incidentpack.security import redact_secret_text
-
 logger = logging.getLogger(__name__)
 
 
@@ -71,7 +69,6 @@ class JsonApiClient:
         """Retry transient failures only for safe HTTP methods."""
         policy = self.retry_policy
         attempts = policy.max_attempts if method.upper() in {"GET", "HEAD", "OPTIONS"} else 1
-        last_error: BaseException | None = None
 
         for attempt in range(1, attempts + 1):
             try:
@@ -86,34 +83,28 @@ class JsonApiClient:
                     allow_redirects=False,
                 )
             except (requests.Timeout, requests.ConnectionError) as error:
-                last_error = error
+                # Transport messages and request URLs can include arbitrary credentials.
                 logger.warning(
-                    "API transport failure method=%s url=%s attempt=%s/%s type=%s",
+                    "API transport failure method=%s attempt=%s/%s type=%s",
                     method,
-                    redact_secret_text(url),
                     attempt,
                     attempts,
                     type(error).__name__,
                 )
                 if attempt >= attempts:
-                    message = (
-                        f"API request failed after {attempt} attempts: "
-                        f"{type(error).__name__}: {redact_secret_text(str(error))}"
-                    )
-                    raise ApiError(message) from error
+                    raise ApiError(
+                        f"API request failed after {attempt} attempts: {type(error).__name__}"
+                    ) from None
                 self._sleep_before_retry(attempt)
                 continue
-            except requests.RequestException as error:
-                raise ApiError(
-                    f"API request failed: {type(error).__name__}: "
-                    f"{redact_secret_text(str(error))}"
-                ) from error
+            except Exception as error:
+                # Other transport/adapter failures are neither safe to echo nor retry.
+                raise ApiError(f"API request failed: {type(error).__name__}") from None
 
             if response.status_code in policy.retry_statuses:
                 logger.warning(
-                    "API transient status method=%s url=%s status=%s attempt=%s/%s",
+                    "API transient status method=%s status=%s attempt=%s/%s",
                     method,
-                    redact_secret_text(url),
                     response.status_code,
                     attempt,
                     attempts,
@@ -123,24 +114,16 @@ class JsonApiClient:
                     continue
 
             if response.status_code < 200 or response.status_code >= 300:
-                body = redact_secret_text((response.text or "").strip().replace("\n", " "))
-                if len(body) > 240:
-                    body = body[:240] + "..."
+                # Remote diagnostics can echo credentials into reports and tickets.
                 status = response.status_code
                 rejected = 400 <= status < 500 and status not in (408, 429)
                 error_type = ApiRequestRejected if rejected else ApiError
-                raise error_type(
-                    f"API request returned HTTP {response.status_code}"
-                    + (f": {body}" if body else "")
-                )
+                raise error_type(f"API request returned HTTP {status} (body [REDACTED])")
 
             try:
                 return response.json()
-            except ValueError as error:
-                raise ApiError("API response was not valid JSON") from error
-
-        # Defensive; loop always returns or raises.
-        raise ApiError(f"API request failed: {redact_secret_text(str(last_error))}")
+            except ValueError:
+                raise ApiError("API response was not valid JSON") from None
 
     def _sleep_before_retry(self, completed_attempt: int) -> None:
         delay = self.retry_policy.initial_delay * (

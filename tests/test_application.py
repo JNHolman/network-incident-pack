@@ -5,7 +5,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from incidentpack.application import IncidentPackRequest, run_incident_pack
+import requests
+
+from incidentpack.application import IncidentPackRequest, ReportOutputError, run_incident_pack
+from incidentpack.evidence import mock_evidence
 from incidentpack.integrations.azure import AzureError, AzureNicContext, AzureVmContext
 from incidentpack.integrations.netbox import NetBoxDevice
 from incidentpack.integrations.servicenow import ServiceNowDeliveryUncertain, ServiceNowError
@@ -67,6 +70,189 @@ class ApplicationServiceTests(unittest.TestCase):
                     self.assertIn("**UNCERTAIN**", markdown)
                     self.assertIn("before retrying", markdown)
                     self.assertIn("uncertain", " ".join(logs.output))
+
+    def test_api_error_body_never_reaches_logs_reports_or_ticket(self):
+        env = {
+            "AZURE_ACCESS_TOKEN": "test",
+            "SERVICENOW_URL": "https://example.test",
+            "SERVICENOW_USER": "user",
+            "SERVICENOW_PASSWORD": "test",
+        }
+        ticket = mock.Mock()
+        ticket.add_work_notes.return_value.number = "INC123"
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch.dict(os.environ, env),
+            mock.patch("requests.Session.request") as request,
+            self.assertLogs("incidentpack.application", "ERROR") as logs,
+        ):
+            request.return_value.status_code = 403
+            request.return_value.text = '{"access_token":"PRIVATE","other":"SENSITIVE"}'
+            result = run_incident_pack(
+                IncidentPackRequest(
+                    target="localhost",
+                    mock=True,
+                    out_dir=out,
+                    servicenow_update="INC123",
+                    azure_vm_resource_id="/subscriptions/a/resourceGroups/b/providers/"
+                    "Microsoft.Compute/virtualMachines/c",
+                ),
+                servicenow_client_factory=lambda _: ticket,
+            )
+            for dest in (
+                *logs.output,
+                ticket.add_work_notes.call_args.args[1],
+                *(Path(path).read_text() for path in result.output_paths.values()),
+            ):
+                self.assertIn("HTTP 403", dest)
+                self.assertNotIn("PRIVATE", dest)
+                self.assertNotIn("SENSITIVE", dest)
+
+    def test_transport_errors_do_not_reach_ticket_logs_or_reports(self):
+        env = {
+            "AZURE_ACCESS_TOKEN": "test",
+            "SERVICENOW_URL": "https://example.test",
+            "SERVICENOW_USER": "user",
+            "SERVICENOW_PASSWORD": "test",
+        }
+        lookup = mock.Mock(status_code=200)
+        lookup.json.return_value = {"result": [{"sys_id": "abc123", "number": "INC123"}]}
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch.dict(os.environ, env),
+            mock.patch("requests.Session.request") as request,
+            self.assertLogs("incidentpack", "WARNING") as logs,
+        ):
+            request.side_effect = [
+                requests.exceptions.InvalidHeader("PRIVATE Azure detail"),
+                lookup,
+                requests.Timeout("PRIVATE ticket detail"),
+            ]
+            result = run_incident_pack(
+                IncidentPackRequest(
+                    target="localhost",
+                    mock=True,
+                    out_dir=out,
+                    servicenow_update="INC123",
+                    azure_vm_resource_id="/subscriptions/a/resourceGroups/b/providers/"
+                    "Microsoft.Compute/virtualMachines/c",
+                )
+            )
+            self.assertEqual(
+                [call.args[0] for call in request.call_args_list], ["GET", "GET", "PATCH"]
+            )
+            self.assertEqual(result.evidence["integrations"]["servicenow"]["status"], "uncertain")
+            notes = request.call_args.kwargs["json"]["work_notes"]
+            self.assertIn("InvalidHeader", notes)
+            for dest in (
+                *logs.output,
+                notes,
+                *(Path(p).read_text() for p in result.output_paths.values()),
+            ):
+                self.assertNotIn("PRIVATE", dest)
+
+    def test_invalid_utf8_in_rendered_or_json_only_evidence_prevents_ticket(self):
+        for field in ("stdout", "json_only"):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as out:
+                evidence = mock_evidence("localhost", None, [443])
+                evidence["commands"][0][field] = "PRIVATE\ud800"
+                factory = mock.Mock()
+                factory.return_value.add_work_notes.return_value.number = "INC123"
+                with mock.patch("incidentpack.application.ServiceNowSettings.from_env"):
+                    with self.assertRaisesRegex(ReportOutputError, "not attempted"):
+                        run_incident_pack(
+                            IncidentPackRequest(
+                                target="localhost",
+                                mock=True,
+                                out_dir=out,
+                                servicenow_update="INC123",
+                            ),
+                            mock_builder=lambda **_: evidence,
+                            servicenow_client_factory=factory,
+                        )
+                factory.assert_not_called()
+                self.assertFalse(list(Path(out).iterdir()))
+
+    def test_invalid_rendered_note_prevents_ticket_even_with_valid_json(self):
+        factory = mock.Mock()
+        factory.return_value.add_work_notes.return_value.number = "INC123"
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch("incidentpack.application.build_markdown", return_value="invalid\ud800"),
+            mock.patch("incidentpack.application.ServiceNowSettings.from_env") as settings,
+        ):
+            with self.assertRaisesRegex(ReportOutputError, "not attempted"):
+                run_incident_pack(
+                    IncidentPackRequest(
+                        target="localhost", mock=True, out_dir=out, servicenow_update="INC123"
+                    ),
+                    servicenow_client_factory=factory,
+                )
+            settings.assert_not_called()
+            factory.assert_not_called()
+
+    def test_folded_authorization_never_reaches_reports_or_notes(self):
+        evidence = mock_evidence("localhost", None, [443])
+        evidence["commands"][0]["stdout"] = "Authorization: Bearer\r\n\tPRIVATE\nlink up"
+        ticket = mock.Mock()
+        ticket.add_work_notes.return_value.number = "INC123"
+        with tempfile.TemporaryDirectory() as out, mock.patch(
+            "incidentpack.application.ServiceNowSettings.from_env"
+        ):
+            result = run_incident_pack(
+                IncidentPackRequest(
+                    target="localhost", mock=True, out_dir=out, servicenow_update="INC123"
+                ),
+                mock_builder=lambda **_: evidence,
+                servicenow_client_factory=lambda _: ticket,
+            )
+            ticket.add_work_notes.assert_called_once()
+            for text in (
+                ticket.add_work_notes.call_args.args[1],
+                result.evidence["commands"][0]["stdout"],
+                *(Path(path).read_text() for path in result.output_paths.values()),
+            ):
+                self.assertNotIn("PRIVATE", text)
+                self.assertIn("link up", text)
+
+    def test_completion_callback_failure_preserves_delivery_and_saved_reports(self):
+        for status, failure in (
+            ("updated", None),
+            ("uncertain", ServiceNowDeliveryUncertain("timeout")),
+            ("failed", ServiceNowError("rejected")),
+        ):
+            with (
+                self.subTest(status=status),
+                tempfile.TemporaryDirectory() as out,
+                mock.patch("incidentpack.application.ServiceNowSettings.from_env"),
+            ):
+                ticket = mock.Mock()
+                ticket.add_work_notes.return_value.number = "INC123"
+                ticket.add_work_notes.side_effect = failure
+                paths = {}
+
+                def progress(event, payload):
+                    if event == "report_completed":
+                        paths.update(payload["output_paths"])
+                        raise RuntimeError("PRIVATE callback details")
+
+                with self.assertRaises(ReportOutputError) as caught:
+                    run_incident_pack(
+                        IncidentPackRequest(
+                            target="localhost", mock=True, out_dir=out, servicenow_update="INC123"
+                        ),
+                        servicenow_client_factory=lambda _: ticket,
+                        progress_callback=progress,
+                    )
+                ticket.add_work_notes.assert_called_once()
+                message = str(caught.exception)
+                self.assertIn("Reports written", message)
+                self.assertIn(f"ServiceNow update {status}.", message)
+                self.assertEqual("before retrying" in message, status != "failed")
+                self.assertNotIn("PRIVATE", message)
+                saved = json.loads(Path(paths["json"]).read_text())
+                self.assertEqual(saved["integrations"]["servicenow"]["status"], status)
+                self.assertIn(f"**{status.upper()}**", Path(paths["md"]).read_text())
 
     def test_mock_workflow_runs_without_argparse(self):
         with tempfile.TemporaryDirectory() as tmpdir:

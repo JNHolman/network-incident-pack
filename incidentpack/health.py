@@ -113,7 +113,10 @@ def evaluate_health(evidence: Mapping[str, Any]) -> HealthSummary:
     if components["tcp"]["status"] == "degraded":
         findings.append(components["tcp"]["detail"])
     elif components["tcp"]["status"] == "failed" and reachability != "failed":
-        findings.append("Target is reachable by other evidence, but requested TCP checks failed")
+        if reachability == "healthy" or ping.get("reachable") is True:
+            findings.append("Target is reachable by other evidence, but requested TCP checks failed")
+        else:
+            findings.append("Requested TCP checks failed. Target reachability is unconfirmed")
     if components["routes"]["status"] == "degraded":
         findings.append("No default route was found in the local route table")
     if components["interfaces"]["status"] == "failed":

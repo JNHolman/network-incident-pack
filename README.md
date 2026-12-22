@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/JNHolman/network-incident-pack/actions/workflows/ci.yml/badge.svg)](https://github.com/JNHolman/network-incident-pack/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/JNHolman/network-incident-pack/actions/workflows/codeql.yml/badge.svg)](https://github.com/JNHolman/network-incident-pack/actions/workflows/codeql.yml)
-[Release v4.0.0](https://github.com/JNHolman/network-incident-pack/releases/tag/v4.0.0)
+[v4.0.1 release notes](docs/RELEASE-4.0.1.md) · [Latest published release](https://github.com/JNHolman/network-incident-pack/releases/latest)
 
 When a network outage disrupts a business, finding the problem often means connecting to multiple devices, running troubleshooting commands and manually piecing together what happened.
 
@@ -239,16 +239,14 @@ Execution times include evidence collection, analysis and report generation afte
 
 GitHub Actions validates six installation configurations across Python 3.10, 3.11 and 3.12, with and without the optional Cisco dependencies, on pull requests and main-branch pushes.
 
-| Installation profile | Release test results |
+| Installation profile | v4.0.1 regression results |
 |---|---|
-| Cisco-enabled | 282 passing tests per configuration |
-| Base | 277 passing tests and five expected skips per configuration |
+| Cisco-enabled | 308 passing tests per configuration |
+| Base | 302 passing tests and six expected skips per configuration |
 
 Additional checks cover installed CLI behavior, mock-mode isolation, live loopback diagnostics, Ruff, CodeQL, pull request dependency review and release archive verification against tracked Git contents.
 
-All nine hosted checks on the merged release tree passed.
-
-[GitHub Actions](https://github.com/JNHolman/network-incident-pack/actions) · [Release v4.0.0](https://github.com/JNHolman/network-incident-pack/releases/tag/v4.0.0)
+[GitHub Actions](https://github.com/JNHolman/network-incident-pack/actions) · [v4.0.1 maintenance changes](docs/RELEASE-4.0.1.md)
 
 ## Getting started
 
@@ -259,7 +257,7 @@ git clone https://github.com/JNHolman/network-incident-pack.git
 cd network-incident-pack
 ```
 
-Alternatively, extract the source ZIP from [release v4.0.0](https://github.com/JNHolman/network-incident-pack/releases/tag/v4.0.0) and run the commands from the extracted source directory.
+Alternatively, extract the source ZIP from the [latest published release](https://github.com/JNHolman/network-incident-pack/releases/latest) and run the commands from the extracted source directory.
 
 ### Run an offline investigation
 
@@ -300,7 +298,7 @@ Follow the [authorized capture guide](docs/INVESTIGATION.md#authorized-capture) 
 |---|---|
 | Engineering and architecture | [Engineering decisions](docs/ENGINEERING.md) · [Investigation guide](docs/INVESTIGATION.md) |
 | Examples and demonstrations | [Live BGP investigation report](examples/investigation/live-bgp-loss.md) · [Synthetic network investigation](examples/investigation/downstream.md) · [Synthetic partial collection](examples/investigation/partial.md) · [Synthetic host report](examples/sample_output.md) |
-| Validation and release evidence | [Validation results](docs/VALIDATION.md) · [Cisco lab guide](docs/IOSXE_LAB.md) · [Azure evidence](examples/azure_validation.md) · [Release documentation](docs/RELEASE-4.0.0.md) |
+| Validation and release evidence | [Validation results](docs/VALIDATION.md) · [Cisco lab guide](docs/IOSXE_LAB.md) · [Azure evidence](examples/azure_validation.md) · [v4.0.1 release notes](docs/RELEASE-4.0.1.md) |
 | Security and usage | [Security policy](SECURITY.md) · [Authorized capture](docs/INVESTIGATION.md#authorized-capture) |
 
 ## License

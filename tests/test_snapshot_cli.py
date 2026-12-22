@@ -277,6 +277,25 @@ class SnapshotCLI(unittest.TestCase):
         self.session.assert_not_called()
         self.http.assert_not_called()
 
+    def test_duplicate_device_keys_rejected_before_target_selection(self):
+        for suffix, text in (
+            (
+                ".json",
+                '{"snapshot":{"devices":["edge"]},"devices":{'
+                '"edge":{"address":"192.0.2.1"},"edge":{"address":"192.0.2.2"}}}',
+            ),
+            (
+                ".yaml",
+                "snapshot: {devices: [edge]}\ndevices:\n"
+                "  edge: {address: 192.0.2.1}\n  edge: {address: 192.0.2.2}\n",
+            ),
+        ):
+            path = self.config.with_suffix(suffix)
+            path.write_text(text)
+            self.run_cli("bad", "snapshot", "--config", str(path), "--netbox-topology", expected=2)
+        self.session.assert_not_called()
+        self.http.assert_not_called()
+
     def test_bad_netbox_settings_preserve_observations(self):
         from incidentpack.investigation_scenarios import scenario_snapshot
 

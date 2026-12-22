@@ -96,7 +96,7 @@ class ServiceNowClient:
                 headers={"Accept": "application/json"},
                 params={
                     "sysparm_query": f"number={incident_number}",
-                    "sysparm_limit": 1,
+                    "sysparm_limit": 2,
                     "sysparm_fields": "sys_id,number,short_description,state,priority",
                 },
                 auth=self._auth,
@@ -108,15 +108,20 @@ class ServiceNowClient:
         results = payload["result"]
         if not results:
             raise ServiceNowError(f"Incident '{incident_number}' was not found")
+        if len(results) != 1:
+            raise ServiceNowError("Ambiguous ServiceNow incident lookup")
         item = results[0]
         if not isinstance(item, dict):
             raise ServiceNowError("ServiceNow incident result must be a JSON object")
-        sys_id = str(item.get("sys_id") or "").strip()
-        if not sys_id:
-            raise ServiceNowError("ServiceNow incident result is missing sys_id")
+        returned = item.get("number")
+        if not isinstance(returned, str) or returned.strip().upper() != incident_number:
+            raise ServiceNowError("ServiceNow lookup did not confirm the incident number")
+        sys_id = item.get("sys_id")
+        if not isinstance(sys_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", sys_id):
+            raise ServiceNowError("ServiceNow incident result has an invalid sys_id")
         return ServiceNowIncident(
             sys_id=sys_id,
-            number=str(item.get("number") or incident_number).strip(),
+            number=incident_number,
             short_description=str(item.get("short_description") or "").strip(),
             state=str(item.get("state") or "").strip(),
             priority=str(item.get("priority") or "").strip(),
@@ -142,4 +147,6 @@ class ServiceNowClient:
         result = payload.get("result") if isinstance(payload, dict) else None
         if not isinstance(result, dict) or result.get("sys_id") != incident.sys_id:
             raise ServiceNowDeliveryUncertain("Response did not confirm the incident sys_id.")
+        if "number" in result and result["number"] != incident.number:
+            raise ServiceNowDeliveryUncertain("Response contradicted the incident number.")
         return incident

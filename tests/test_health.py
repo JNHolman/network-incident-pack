@@ -1,6 +1,7 @@
 import unittest
 
 from incidentpack.health import evaluate_health
+from incidentpack.parsers.ping import parse_ping_output
 
 
 def base_evidence():
@@ -38,6 +39,22 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(result["reachability"], "healthy")
         self.assertEqual(result["status"], "degraded")
         self.assertTrue(any("TCP" in finding for finding in result["findings"]))
+
+    def test_tcp_timeout_requires_positive_evidence_for_reachability_claim(self):
+        evidence = base_evidence()
+        evidence["tcp"] = [{"ok": False, "error_type": "timeout"}]
+        evidence["traceroute"] = {"status": "unknown"}
+        for ping, status in (
+            ("no statistics", "degraded"),
+            (
+                "4 packets transmitted, 0 received, +4 errors, 100% packet loss, time 3000ms",
+                "failed",
+            ),
+        ):
+            evidence["ping"] = parse_ping_output(ping)
+            result = evaluate_health(evidence)
+            self.assertEqual(result["reachability"], status)
+            self.assertNotIn("is reachable", " ".join(result["findings"]))
 
     def test_mixed_tcp_is_degraded(self):
         evidence = base_evidence()

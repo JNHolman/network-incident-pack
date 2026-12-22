@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import socket
 import time
 from concurrent.futures import Executor, ThreadPoolExecutor
@@ -50,7 +51,7 @@ def tcp_check(
     """Attempt one TCP connection, selectively retrying transient failures."""
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
-    if timeout <= 0:
+    if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be greater than 0")
     if retry_delay < 0:
         raise ValueError("retry_delay cannot be negative")

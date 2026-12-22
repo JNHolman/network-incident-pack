@@ -94,7 +94,7 @@ def write_outputs(
     validate_report(safe_evidence)
     meta = safe_evidence["meta"]
     host = str(meta.get("host", "host")) if isinstance(meta, Mapping) else "host"
-    json_text = json.dumps(safe_evidence, indent=2, sort_keys=False) + "\n"
+    json_text = json.dumps(safe_evidence, indent=2, sort_keys=False, allow_nan=False) + "\n"
     markdown_text = build_markdown(dict(safe_evidence), md_max_lines=md_max_lines)
 
     with _reserve_output_base(out_dir, host) as base:

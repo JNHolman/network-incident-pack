@@ -22,6 +22,7 @@ class NetBoxTests(unittest.TestCase):
         http = mock.Mock()
         http.request_json.return_value = {
             "count": 1,
+            "next": None,
             "results": [
                 {
                     "name": "edge-01",
@@ -43,10 +44,26 @@ class NetBoxTests(unittest.TestCase):
 
     def test_device_without_primary_ip_is_rejected(self):
         http = mock.Mock()
-        http.request_json.return_value = {"results": [{"name": "edge-01"}]}
+        http.request_json.return_value = {"count": 1, "next": None, "results": [{"name": "edge-01"}]}
         client = NetBoxClient(NetBoxSettings("https://netbox.example", "secret"), http=http)
         with self.assertRaisesRegex(NetBoxError, "no primary IP"):
             client.get_device("edge-01")
+
+    def test_only_a_single_confirmed_name_can_select_a_target(self):
+        http = mock.Mock()
+        client = NetBoxClient(NetBoxSettings("https://example.test", "secret"), http=http)
+        ip = {"primary_ip4": {"address": "192.0.2.2/24"}}
+        page = {"count": 1, "next": None, "results": [{**ip, "name": "edge"}]}
+        for change in (
+            {"results": [ip]},
+            {"results": [{**ip, "name": "core"}]},
+            {"count": 2},
+            {"count": True},
+            {"next": "?offset=1"},
+        ):
+            with self.subTest(change=change), self.assertRaises(NetBoxError):
+                http.request_json.return_value = {**page, **change}
+                client.get_device("edge")
 
     def test_http_failure_is_wrapped_as_netbox_error(self):
         from incidentpack.integrations.http import ApiError

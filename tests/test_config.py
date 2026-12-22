@@ -40,6 +40,20 @@ devices: {}
             config = load_config(str(path))
         self.assertEqual(config["defaults"]["command_timeout"], 9)
 
+    def test_yaml_merge_override_and_safe_loading(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "inventory.yaml"
+            path.write_text("base: &base {role: old}\ndevices: {edge: {<<: *base, role: new}}")
+            self.assertEqual(load_config(str(path))["devices"]["edge"]["role"], "new")
+            path.write_text("devices: !!python/tuple []")
+            with self.assertRaises(ConfigurationError):
+                load_config(str(path))
+
+    def test_nonfinite_timeout_rejected(self):
+        for value in (float("nan"), float("inf"), -float("inf")):
+            with self.assertRaises(ConfigurationError):
+                positive_float_from_config({"defaults": {"tcp_timeout": value}}, "tcp_timeout", 3)
+
     def test_missing_config_is_clear_error(self):
         with self.assertRaisesRegex(ConfigurationError, "not found"):
             load_config("/definitely/not/here/inventory.yaml")

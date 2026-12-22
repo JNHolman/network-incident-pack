@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, Mapping
 
 
 class ConfigurationError(ValueError):
     """Raised when a configuration file cannot be loaded or validated."""
+
+
+def _unique_mapping(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ConfigurationError("Duplicate configuration key")
+    return result
 
 
 def _load_yaml(text: str, path: Path) -> object:
@@ -21,9 +29,25 @@ def _load_yaml(text: str, path: Path) -> object:
             "'python -m pip install -r requirements.txt'."
         ) from error
 
+    checked = set()
+
+    class InventoryLoader(yaml.SafeLoader):
+        def flatten_mapping(self, node):
+            # Check explicit keys before YAML merge defaults are expanded.
+            if node not in checked:
+                checked.add(node)
+                keys = set()
+                for key, _ in node.value:
+                    merge = key.tag == "tag:yaml.org,2002:merge"
+                    name = "<<" if merge else self.construct_object(key)
+                    if name in keys:
+                        raise ConfigurationError("Duplicate configuration key")
+                    keys.add(name)
+            super().flatten_mapping(node)
+
     try:
-        return yaml.safe_load(text)
-    except yaml.YAMLError as error:
+        return yaml.load(text, Loader=InventoryLoader)
+    except (yaml.YAMLError, TypeError) as error:
         raise ConfigurationError(f"Invalid YAML in {path}: {error}") from error
 
 
@@ -43,7 +67,7 @@ def load_config(path_value: str) -> Dict[str, Any]:
     suffix = path.suffix.lower()
     if suffix == ".json":
         try:
-            document = json.loads(text)
+            document = json.loads(text, object_pairs_hook=_unique_mapping)
         except json.JSONDecodeError as error:
             raise ConfigurationError(f"Invalid JSON in {path}: {error}") from error
     elif suffix in {".yaml", ".yml"}:
@@ -111,6 +135,6 @@ def positive_float_from_config(
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigurationError(f"defaults.{key} must be numeric.")
     number = float(value)
-    if number <= 0:
+    if not math.isfinite(number) or number <= 0:
         raise ConfigurationError(f"defaults.{key} must be greater than 0.")
     return number

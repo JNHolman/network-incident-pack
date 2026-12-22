@@ -143,9 +143,83 @@ class ReportingTests(unittest.TestCase):
         self.assertNotIn("dXNlcjpwYXNz", raw_md)
         self.assertIn("[REDACTED]", raw_json)
 
+    def test_quoted_credentials_and_token_auth_are_redacted(self):
+        for text in (
+            "Authorization: Token PRIVATE",
+            '{"Authorization": "Token PRIVATE"}',
+            '{"access_token": "prefix PRIVATE, tail"}',
+            json.dumps({"password": 'prefix "PRIVATE"'}),
+            "api-key='prefix PRIVATE'",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("PRIVATE", redact_secret_text(text))
+        evidence = incident_pack.mock_evidence("localhost", None, [443])
+        evidence["extra"] = {"access_token": "PRIVATE"}
+        with self.assertRaises(ReportValidationError):
+            validate_report(evidence)
+
+    def test_oauth_and_authorization_variants_in_text_and_nested_fields(self):
+        evidence = incident_pack.mock_evidence("localhost", None, [443])
+        for key in (
+            "client_secret",
+            "Client-Secret",
+            "clientSecret",
+            "refresh_token",
+            "Refresh-Token",
+            "refreshToken",
+            "Proxy-Authorization",
+            "HTTP_AUTHORIZATION",
+            "X-API-Key",
+        ):
+            with self.subTest(key=key):
+                for text in (f"{key}=PRIVATE", json.dumps({key: 'a "PRIVATE" value'})):
+                    self.assertNotIn("PRIVATE", redact_secret_text(text))
+                evidence["extra"] = [{"nested": {key: "PRIVATE"}}]
+                with self.assertRaises(ReportValidationError):
+                    validate_report(evidence)
+
+        for header in (
+            "Authorization=Bearer PRIVATE",
+            "authorization: ApiKey PRIVATE",
+            'Proxy-Authorization: Digest username="demo", response="PRIVATE"',
+            "AUTHORIZATION: PRIVATE",
+            "Authorization: Custom prefix PRIVATE",
+        ):
+            with self.subTest(header=header):
+                safe = redact_secret_text(header + "\nnormal diagnostics")
+                self.assertNotIn("PRIVATE", safe)
+                self.assertIn("normal diagnostics", safe)
+
+    def test_multiline_authorization_keeps_the_next_diagnostic(self):
+        for header in (
+            "Authorization:\nBearer PRIVATE",
+            "Proxy-Authorization: Basic\r\nPRIVATE",
+            "HTTP_AUTHORIZATION = \r\n\tToken PRIVATE",
+            "Authorization: Api-Key\nPRIVATE",
+            'Authorization: Digest username="demo",\r\n\tresponse="PRIVATE",\r\n nonce="PRIVATE"',
+            'Authorization: Digest username="demo",\nresponse="PRIVATE"',
+            "Authorization: Bearer \\\nPRIVATE",
+            '"Authorization":\n  "Custom PRIVATE"',
+            'Authorization: "Custom first\nPRIVATE"',
+        ):
+            with self.subTest(header=header):
+                safe = redact_secret_text(header + "\nnormal diagnostics")
+                self.assertNotIn("PRIVATE", safe)
+                self.assertIn("[REDACTED]", safe)
+                self.assertTrue(safe.endswith("\nnormal diagnostics"))
+                self.assertEqual(redact_secret_text(safe), safe)
+
     def test_redact_secret_text_preserves_normal_network_output(self):
         raw = "tcp 10.0.0.1:443 connected; token bucket rate=100"
         self.assertEqual(redact_secret_text(raw), raw)
+
+    def test_nonfinite_numbers_rejected_before_publication(self):
+        evidence = incident_pack.mock_evidence("localhost", None, [443])
+        evidence["collection"]["tcp_timeout_seconds"] = float("nan")
+        with tempfile.TemporaryDirectory() as out:
+            with self.assertRaises(ReportValidationError):
+                write_outputs(evidence, out, 10)
+            self.assertFalse(list(Path(out).iterdir()))
 
     def test_non_json_serializable_value_is_rejected(self):
         evidence = incident_pack.mock_evidence("10.20.30.40", None, [443])
