@@ -75,29 +75,20 @@ def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_
         lines.append(f"- Mode: `{meta.get('mode')}`")
     if meta.get("scenario"):
         lines.append(f"- Mock Scenario: `{meta.get('scenario')}`")
-    if inventory:
-        if inventory.get("device"):
-            lines.append(f"- Inventory Device: `{inventory.get('device')}`")
-        if inventory.get("site"):
-            lines.append(f"- Site: `{inventory.get('site')}`")
-        if inventory.get("role"):
-            lines.append(f"- Role: `{inventory.get('role')}`")
-        if inventory.get("source"):
-            lines.append(f"- Inventory Source: `{inventory.get('source')}`")
+    for key, label in (("device", "Inventory Device"), ("site", "Site"),
+                       ("role", "Role"), ("source", "Inventory Source")):
+        if inventory and inventory.get(key):
+            lines.append(f"- {label}: `{inventory[key]}`")
     lines.append("")
 
     if cloud:
         lines.append("## Cloud Context")
         lines.append(f"- Provider: `{cloud.get('provider', '')}`")
         lines.append(f"- Resource: `{cloud.get('name', '')}`")
-        if cloud.get("resource_group"):
-            lines.append(f"- Resource Group: `{cloud.get('resource_group')}`")
-        if cloud.get("location"):
-            lines.append(f"- Region: `{cloud.get('location')}`")
-        if cloud.get("vm_size"):
-            lines.append(f"- VM Size: `{cloud.get('vm_size')}`")
-        if cloud.get("power_state"):
-            lines.append(f"- Power State: `{cloud.get('power_state')}`")
+        for key, label in (("resource_group", "Resource Group"), ("location", "Region"),
+                           ("vm_size", "VM Size"), ("power_state", "Power State")):
+            if cloud.get(key):
+                lines.append(f"- {label}: `{cloud[key]}`")
         for nic in (cloud.get("network", {}) or {}).get("nics", []):
             if not isinstance(nic, dict):
                 continue
@@ -229,20 +220,14 @@ def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_
 
     if integrations:
         lines.append("## Integrations")
-        azure = integrations.get("azure", {})
-        if azure:
-            status = str(azure.get("status", "unknown")).upper()
-            resource = azure.get("resource", "")
-            lines.append(f"- Azure `{resource}`: **{status}**")
-            if azure.get("error"):
-                lines.append(f"  - Error: `{azure.get('error')}`")
-        servicenow = integrations.get("servicenow", {})
-        if servicenow:
-            status = str(servicenow.get("status", "unknown")).upper()
-            incident = servicenow.get("incident", "")
-            lines.append(f"- ServiceNow `{incident}`: **{status}**")
-            if servicenow.get("error"):
-                lines.append(f"  - Error: `{servicenow.get('error')}`")
+        for key, label, identifier in (("azure", "Azure", "resource"),
+                                       ("servicenow", "ServiceNow", "incident")):
+            integration = integrations.get(key, {})
+            if integration:
+                status = str(integration.get("status", "unknown")).upper()
+                lines.append(f"- {label} `{integration.get(identifier, '')}`: **{status}**")
+                if integration.get("error"):
+                    lines.append(f"  - Error: `{integration['error']}`")
         lines.append("")
 
     lines.append("## Raw Command Outputs")

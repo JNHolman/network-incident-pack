@@ -1,4 +1,4 @@
-"""Deterministic mock incident scenarios for demos, tests, and interview walkthroughs."""
+"""Deterministic mock incident scenarios."""
 
 from __future__ import annotations
 
