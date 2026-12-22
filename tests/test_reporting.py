@@ -235,6 +235,46 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("TCP checks: **1/2 connected**", markdown)
         self.assertIn("Parser errors: **0**", markdown)
 
+    def test_markdown_preserves_cloud_probe_and_command_format(self):
+        evidence = {
+            "meta": {"timestamp_utc": "2026-12-22T12:00:00Z", "host": "host", "os": "Linux",
+                     "target": "192.0.2.1", "dns_name": "app.example.test", "ports": [443, 22],
+                     "mode": "mock", "scenario": "test"},
+            "context": {},
+            "schema_version": 2,
+            "cloud": {"provider": "azure", "name": "vm", "location": "eastus",
+                      "network": {"nics": [None, {"name": "empty"}, {
+                          "name": "eth0", "private_ips": ["10.0.0.1", "10.0.0.2"],
+                          "public_ips": ["192.0.2.2"], "virtual_networks": ["net"],
+                          "subnets": ["sub"], "network_security_group": "nsg",
+                      }]}},
+            "ping": {"status": "partial", "packets_sent": 2, "packets_received": 1,
+                     "packet_loss_percent": 50, "avg_latency_ms": 2.5, "parse_error": "ping note"},
+            "traceroute": {"status": "partial", "hop_count": 3, "timeout_hops": 1,
+                           "target_reached": False, "parse_error": "trace note"},
+            "commands": [{"cmd": "probe", "stdout": " a\nb ", "stderr": " error "},
+                         {"cmd": "empty", "stdout": "", "stderr": ""}],
+        }
+        markdown = incident_pack.build_markdown(evidence, md_max_lines=3)
+        self.assertEqual(markdown, "\n".join([
+            "# Incident Evidence Pack", "", "## Metadata",
+            "- Report Schema: `2`", "- Timestamp (UTC): `2026-12-22T12:00:00Z`",
+            "- Host: `host`", "- OS: `Linux`", "- Target: `192.0.2.1`",
+            "- DNS Name: `app.example.test`", "- Ports: `443, 22`", "- Mode: `mock`",
+            "- Mock Scenario: `test`", "", "## Cloud Context", "- Provider: `azure`",
+            "- Resource: `vm`", "- Region: `eastus`", "- NIC `empty`",
+            "- NIC `eth0`: private=10.0.0.1,10.0.0.2, public=192.0.2.2, vnet=net, subnet=sub, nsg=nsg",
+            "", "## Context", "- **Impact**: ", "- **Symptoms**: ", "- **Scope**: ",
+            "- **Recent Changes**: ", "- **Actions Taken**: ", "", "## Key Results",
+            "- Ping: **PARTIAL** (received 1/2, loss 50%, avg 2.5 ms)", "  - Parse note: `ping note`",
+            "- Traceroute: **PARTIAL** (3 hops observed, 1 timeout hop, target not reached)",
+            "  - Parse note: `trace note`", "", "## Raw Command Outputs", "### `probe`",
+            "", "```text", "a", "b", "",
+            "... (truncated; full output preserved in JSON) [5 lines total]", "```", "",
+            "### `empty`", "", "```text", "(no output)", "```", "",
+        ]))
+        self.assertIn("a\nb\n\n[stderr]\nerror", incident_pack.build_markdown(evidence))
+
     def test_writer_validates_before_creating_outputs(self):
         evidence = incident_pack.mock_evidence("10.20.30.40", None, [443])
         evidence["schema_version"] = 999
