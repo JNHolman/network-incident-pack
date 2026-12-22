@@ -6,7 +6,9 @@ import re
 
 _AUTHORIZATION = r"(?:http[-_ ]?)?(?:(?:proxy|x)[-_ ]?)?authorization"
 _CREDENTIAL = (
-    r"(?:password|passwd|(?:x[-_ ]?)?api[-_ ]?key|client[-_ ]?secret|secret|"
+    r"(?:azure_access_token|netbox_token|servicenow_(?:user|password)|"
+    r"iosxe_(?:username|password|key_file|key_passphrase)|"
+    r"password|passwd|(?:x[-_ ]?)?api[-_ ]?key|client[-_ ]?secret|secret|"
     r"(?:(?:access|refresh|auth|bearer|api|id)[-_ ]?)?token)"
 )
 _SECRET_KEY = re.compile(rf"(?:{_AUTHORIZATION}|{_CREDENTIAL})", re.I)

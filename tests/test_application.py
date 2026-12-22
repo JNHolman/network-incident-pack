@@ -14,8 +14,79 @@ from incidentpack.integrations.netbox import NetBoxDevice
 from incidentpack.integrations.servicenow import ServiceNowDeliveryUncertain, ServiceNowError
 from incidentpack.reporting import ReportValidationError
 
+_CREDENTIAL_ENV_NAMES = (
+    "AZURE_ACCESS_TOKEN",
+    "NETBOX_TOKEN",
+    "SERVICENOW_USER",
+    "SERVICENOW_PASSWORD",
+    "IOSXE_USERNAME",
+    "IOSXE_PASSWORD",
+    "IOSXE_KEY_FILE",
+    "IOSXE_KEY_PASSPHRASE",
+)
+
 
 class ApplicationServiceTests(unittest.TestCase):
+    def test_environment_credentials_redacted_in_reports_and_servicenow_patch(self):
+        evidence = mock_evidence("localhost", None, [443])
+        quoted = {name.lower(): 'quoted "PRIVATE" value' for name in _CREDENTIAL_ENV_NAMES}
+        evidence["commands"][0]["stdout"] = "\n".join(
+            [f"export {name}=PRIVATE" for name in _CREDENTIAL_ENV_NAMES]
+            + [json.dumps(quoted), "NETBOX_URL=https://example.test", "IOSXE_KNOWN_HOSTS=trusted"]
+        )
+        env = {
+            "SERVICENOW_URL": "https://example.test",
+            "SERVICENOW_USER": "user",
+            "SERVICENOW_PASSWORD": "test",
+        }
+        incident = {"sys_id": "abc123", "number": "INC123"}
+        lookup = mock.Mock(status_code=200)
+        lookup.json.return_value = {"result": [incident]}
+        updated = mock.Mock(status_code=200)
+        updated.json.return_value = {"result": incident}
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch.dict(os.environ, env),
+            mock.patch("requests.Session.request", side_effect=[lookup, updated]) as request,
+        ):
+            result = run_incident_pack(
+                IncidentPackRequest(
+                    target="localhost", mock=True, out_dir=out, servicenow_update="INC123"
+                ),
+                mock_builder=lambda **_: evidence,
+            )
+            self.assertEqual([call.args[0] for call in request.call_args_list], ["GET", "PATCH"])
+            self.assertEqual(result.evidence["integrations"]["servicenow"]["status"], "updated")
+            for text in (
+                result.evidence["commands"][0]["stdout"],
+                Path(result.output_paths["json"]).read_text(),
+                Path(result.output_paths["md"]).read_text(),
+                request.call_args.kwargs["json"]["work_notes"],
+            ):
+                self.assertNotIn("PRIVATE", text)
+                self.assertEqual(text.count("[REDACTED]"), 2 * len(_CREDENTIAL_ENV_NAMES))
+                self.assertIn("NETBOX_URL=https://example.test", text)
+                self.assertIn("IOSXE_KNOWN_HOSTS=trusted", text)
+
+    def test_nested_environment_credentials_block_reports_and_servicenow_lookup(self):
+        for name in _CREDENTIAL_ENV_NAMES:
+            with (
+                self.subTest(name=name),
+                tempfile.TemporaryDirectory() as out,
+                mock.patch("requests.Session.request") as request,
+            ):
+                evidence = mock_evidence("localhost", None, [443])
+                evidence["extra"] = [{"nested": {name.lower(): "PRIVATE"}}]
+                with self.assertRaisesRegex(ReportValidationError, "forbidden secret-bearing"):
+                    run_incident_pack(
+                        IncidentPackRequest(
+                            target="localhost", mock=True, out_dir=out, servicenow_update="INC123"
+                        ),
+                        mock_builder=lambda **_: evidence,
+                    )
+                request.assert_not_called()
+                self.assertFalse(list(Path(out).iterdir()))
+
     def test_azure_data_is_checked_before_servicenow_and_uncertainty_is_persisted(self):
         env = {
             "AZURE_ACCESS_TOKEN": "test",
