@@ -4,146 +4,292 @@
 [![CodeQL](https://github.com/JNHolman/network-incident-pack/actions/workflows/codeql.yml/badge.svg)](https://github.com/JNHolman/network-incident-pack/actions/workflows/codeql.yml)
 [Release v4.0.0](https://github.com/JNHolman/network-incident-pack/releases/tag/v4.0.0)
 
-When a network outage disrupts a branch office or business service, engineers must quickly determine what failed, where the problem started and which other systems may be affected. Gathering that evidence manually across devices and cloud services takes time and can delay the response.
+When a network outage disrupts a business, finding the problem often means connecting to multiple devices, running troubleshooting commands and manually piecing together what happened.
 
-I built **Network Incident Pack**, a Python-based incident automation tool that collects troubleshooting evidence, compares it with a known-good network state and generates a report showing what changed, the likely cause and what still needs investigation. It gives operations teams a consistent starting point for troubleshooting and escalation.
+I built Network Incident Pack to automate that process. It collects network evidence, identifies what changed, investigates how failures may be connected and produces reports engineers can use to troubleshoot an incident. By automating evidence collection and comparison, engineers can spend less time gathering information and more time isolating failures.
 
-In a controlled three-router Cisco lab, the tool analyzed routing and interface failures in under two seconds per investigation after the faults were established. All 18 live investigations reproduced identical reports through offline replay. These results demonstrate repeatable diagnosis, not a measured reduction in production outage duration.
+The project combines Python automation, Cisco network infrastructure, routing analysis, cloud diagnostics and enterprise integrations.
 
-## Investigating a routing failure
+In a live Cisco lab, it completed a routing failure investigation across three routers in **1.53 seconds**.
 
-![Three Catalyst 8000V routers and an Ubuntu collector in Cisco Modeling Labs](assets/cml-topology.jpg)
+## Investigating a network outage
 
-*Live CML lab: edge (AS 65001), core (AS 65002) and branch (AS 65003), with a separate management network for SSH collection.*
+I built a Cisco Modeling Labs environment with three Catalyst 8000V routers running IOS-XE 17.15.01a and an Ubuntu collector connected through a separate management network.
 
-The lab used three Catalyst 8000V routers running IOS-XE 17.15.01a. Edge advertised 203.0.113.0/24 through core to branch. I captured a healthy baseline, shut down the edge–core BGP adjacency, and ran an investigation without changing anything through the tool itself.
+![Cisco lab topology](assets/cml-topology.jpg)
 
-![Actual CLI output from the BGP adjacency-loss investigation](assets/cml-bgp-investigation.jpg)
+In this network, the branch depends on the core router to reach a destination advertised by the edge router.
 
-The investigation finished in **1.530 seconds**, collected all three devices and returned five observations:
+The routers exchange this information using Border Gateway Protocol (BGP). If that exchange fails, a router can lose its path to a destination even though the router itself is still operational.
 
-- The edge–core BGP session was lost on both sides.
-- Core and branch lost the same advertised prefix.
-- Branch remained established with core but received zero prefixes.
+I captured a healthy baseline and shut down the BGP connection between edge and core to see whether Network Incident Pack could identify the resulting changes across the network.
 
-It reported the BGP neighbor loss as a possible cause at low confidence, rather than automatically blaming core or branch. With no documented topology available during that run, it did not assert a downstream dependency.
+![Live BGP investigation](assets/cml-bgp-investigation.jpg)
 
-In a separate experiment, I provisioned NetBox 4.2.9 and replayed the captured router evidence against its real HTTPS API. With verified device and link mappings, the same incident supported this additional finding:
+The investigation collected all three routers and identified five observations:
+
+- Edge lost its BGP adjacency with core.
+- Core lost its BGP adjacency with edge.
+- Core lost the route to `203.0.113.0/24`.
+- Branch lost the same route.
+- Branch maintained its BGP adjacency with core, but its received prefix count dropped to zero.
+
+The important distinction is that the branch router was still communicating with the core but had lost its previously learned path to the destination.
+
+The investigation identified the core BGP peer loss as a possible explanation for its missing route, with low confidence. Establishing the potential downstream dependency required additional information about how the routers were connected.
+
+## Connecting related failures
+
+A list of individual failures is useful, but engineers also need to understand whether those failures are related.
+
+I integrated NetBox, a network inventory and infrastructure management platform, to provide topology information for that analysis.
+
+Using recorded Cisco lab captures and a live NetBox 4.2.9 API, I verified the correlation workflow against three routers, 13 interfaces, eight IP assignments and two reciprocal network links.
+
+Before the failure, the branch reached `203.0.113.0/24` through next hop `192.0.2.5`. The correlation engine matched that address to the core router, verified the documented connection and identified that both routers had lost the same route.
+
+The resulting investigation reported:
 
 > branch may have lost reachability to 203.0.113.0/24 via core (medium confidence, F0003, F0001)
 
-Removing the branch inventory ID suppressed that attribution. This demonstrated why inventory quality matters when automating incident correlation. The two experiments were separate; simultaneous fresh SSH and NetBox collection has not been validated.
+I repeated the investigation with an unmatched device identifier to evaluate how the tool handles incomplete inventory.
 
-## Measured results
+| Investigation result | Complete topology | Partial topology |
+|---|---|---|
+| Core BGP peer loss as possible cause | Medium confidence | Low confidence |
+| Potential downstream branch impact | Identified | Suppressed |
+| Topology coverage | Complete | Partial |
+| Exit code | 3 | 1 |
 
-| Live IOS-XE scenario | Result | CLI time |
-| --- | --- | ---: |
-| Healthy baseline | Zero findings | 1.542 s |
-| BGP adjacency loss | Five observations | 1.530 s |
-| Prefix withdrawal | Missing routes; BGP remained established | 1.552 s |
-| Administrative interface shutdown | Interface and routing changes | 1.644 s |
-| Management connectivity loss | Partial collection; other devices preserved | 5.802 s |
-| Restricted route command | Missing evidence reported | 1.516 s |
+The tool withheld the downstream conclusion when it could no longer verify the relationship between the devices. It also identified the missing inventory coverage.
 
-| Additional validation | Result |
-| --- | --- |
-| Parallel vs. serial healthy comparison | 1.542 s vs. 2.674 s (42% shorter in these two runs) |
-| Offline replay of live investigations | 18/18 reproduced identical reports and exit codes |
-| NetBox inventory validation | 3 devices, 13 interfaces, 8 IP assignments, 2 reciprocal links |
-| Final restored network | 3/3 devices complete, zero findings in 1.519 s |
+That behavior is deliberate. An incorrect diagnosis can send engineers toward the wrong part of the network.
 
-Times measure command execution and report generation after the fault was established, not outage detection or recovery time. The serial comparison is a lab observation, not a performance benchmark or production MTTR claim.
+The complete NetBox validation covered healthy controls, BGP loss, prefix withdrawal, missing inventory and restored inventory. All six sanitized comparisons reproduced their findings, evidence references, confidence levels and exit codes.
 
-[Sanitized validation evidence, screenshots and reports](https://github.com/JNHolman/network-incident-pack/releases/download/v4.0.0/network-incident-pack-v4.0.0-evidence.zip) · [Full validation results](docs/RELEASE-4.0.0.md#validation)
+[NetBox validation results](docs/VALIDATION.md)
 
-## How it works
+## What an investigation produces
 
-The Python CLI supports two complementary workflows:
+The output is a structured incident report rather than a collection of troubleshooting command transcripts.
 
-| | Host diagnostics | Multi-device investigation |
-| --- | --- | --- |
-| Collect | DNS, ICMP, traceroute, TCP, routes, interfaces, neighbors and sockets | IOS-XE interfaces, IPv4 routes, BGP neighbors |
-| Analyze | Reachability, service health and collection quality | Baseline changes, possible causes and downstream impact |
-| Enrich | Optional NetBox lookup and Azure ARM context | Optional NetBox topology |
-| Deliver | JSON, Markdown and opt-in ServiceNow work notes | Snapshots, findings, confidence and evidence references |
+| Report component | Purpose |
+|---|---|
+| Confirmed observations | Identify what changed |
+| Possible causes | Explain what may have contributed to the failure |
+| Downstream impact | Identify potentially affected network paths |
+| Confidence and evidence references | Show what supports each inference |
+| Collection coverage | Identify information that could not be obtained |
+
+Markdown reports are designed for engineers reviewing incidents. JSON reports provide structured output for other automation workflows.
+
+Saved snapshots also allow investigations to be reproduced offline.
+
+[Synthetic investigation example](examples/investigation/downstream.md) · [Synthetic partial collection example](examples/investigation/partial.md)
+
+## Architecture
 
 ```mermaid
-flowchart LR
-    A["Host probes and IOS-XE SSH"] --> B["Normalize and validate evidence"]
-    B --> H["Host health rules"]
-    B --> D["Compare network snapshots"]
-    N["NetBox inventory"] -. "optional topology" .-> D
-    Z["Azure ARM"] -. "optional context" .-> H
-    H --> R["JSON / Markdown"]
-    D --> R
-    H -. "explicit opt-in" .-> S["ServiceNow"]
+flowchart TD
+    subgraph Network[Multi-device investigation]
+        A[Selected Cisco IOS-XE devices] --> B[Read-only SSH collection]
+        B --> C[Current snapshot]
+        D[Operator-selected baseline] --> E[Comparison and correlation]
+        C --> E
+        N[NetBox topology] -. Optional .-> E
+    end
+    subgraph Host[Host diagnostics]
+        I[NetBox inventory] -. Optional .-> F[Target resolution]
+        F --> G[Evidence collection]
+        G --> H[Reachability and service analysis]
+        H --> K[Report enrichment]
+        J[Azure ARM] -. Optional .-> K
+    end
+    E --> L[Investigation reports]
+    K --> M[Host diagnostic reports]
+    M -. Explicit opt-in .-> S[ServiceNow work notes]
 ```
 
-### Engineering decisions
+The project has two independent diagnostic workflows.
 
-- **Baseline comparison:** Compare the same device identities, preserve multipath information and distinguish missing evidence from a successfully parsed empty table. Counter resets do not become false error increases.
-- **Evidence correlation:** Infer potential downstream impact only when matching prefixes, previous next hops and documented links support the relationship. Stale or incomplete evidence limits confidence.
-- **Bounded concurrency:** Cap workers, per-command timeouts and retries. A failed device does not discard completed observations. Host-only collection remains available without Netmiko.
-- **Safe execution:** Verify SSH host keys, allowlist read-only commands and restrict collection to explicitly selected devices. Keep raw host output for escalation but discard raw device transcripts.
-- **Reliable handoff:** Redact recognizable credentials, validate reports before external delivery and reserve unique output filenames. ServiceNow writes are opt-in and never automatically retried when delivery is uncertain.
+| Workflow | Evidence | Analysis |
+|---|---|---|
+| Multi-device investigation | Interfaces, counters, IPv4 routes and BGP neighbors | Network changes, possible causes and downstream dependencies |
+| Host diagnostics | DNS, ICMP, traceroute, TCP, routing tables, interfaces, neighbors and sockets | Network reachability, service health and collection quality |
 
-The CLI uses reusable Python services with separate collectors, parsers, analysis, integrations and report writers. [Engineering and architecture](docs/ENGINEERING.md) · [Investigation contracts and correlation rules](docs/INVESTIGATION.md)
+Both produce JSON and Markdown reports. External integrations provide additional context without becoming prerequisites for core troubleshooting.
 
-## Host and cloud validation
+The CLI separates collectors, parsers, analysis, integrations and report writers into reusable Python services.
 
-The host workflow separates a failed service from a failed network path. In this live localhost demonstration, a TCP connection refusal degrades service health but confirms a Layer 4 response.
+## Engineering decisions
+
+### Collect concurrently without losing evidence
+
+I chose bounded parallel collection because network troubleshooting involves waiting on multiple independent devices and commands.
+
+A slow or unreachable router should not prevent the rest of the investigation from completing. Worker limits, command timeouts and selective retries control collection behavior while preserving successful results.
+
+In two healthy three-router lab runs, parallel collection completed in 1.542 seconds compared with 2.674 seconds for serial collection — approximately 42% less execution time.
+
+### Compare against a previous state
+
+A routing table or interface counter provides limited context on its own. Comparing it against a previous snapshot makes it possible to identify what actually changed.
+
+I designed the comparison engine to:
+
+- Maintain consistent device and interface identities.
+- Preserve multiple routing next hops.
+- Distinguish an empty routing table from an unsuccessful collection.
+- Account for interface counter resets without reporting false counter increases.
+
+These distinctions prevent collection failures and normal device behavior from becoming misleading incident findings.
+
+### Correlate changes without overstating the cause
+
+The correlation engine matches missing prefixes and previously observed next hops against documented reciprocal interface relationships. Confirmed observations remain separate from inferred causes, with evidence references supporting each inference.
+
+### Protect infrastructure and incident data
+
+The tool is designed for read-only network investigation.
+
+Cisco collection uses verified SSH host keys, explicitly selected devices and an allowlist of read-only diagnostic commands. Netmiko is optional, and NetBox inventory cannot expand the authorized SSH target list. NetBox integration uses verified HTTPS and read-only API requests.
+
+Host diagnostics retain original command output for review. Cisco collection retains structured observations instead of raw device transcripts.
+
+Reports are validated against versioned schemas, recognizable credentials are redacted and concurrent runs reserve separate output filenames.
+
+I also separated API read retries from ServiceNow writes. If delivery of a work-note update cannot be confirmed, the local report is preserved and the update is marked uncertain instead of automatically risking a duplicate note.
+
+[Engineering and architecture](docs/ENGINEERING.md) · [Security policy](SECURITY.md)
+
+## Host and cloud diagnostics
+
+Not every unavailable application is caused by a network outage.
+
+A server can be reachable while an individual service is unavailable. I designed the host diagnostic workflow to evaluate network reachability, service health and collection quality independently.
 
 ![Live host diagnostic demonstration](assets/network-incident-pack-demo.gif)
 
-I also deployed an Azure Ubuntu VM and tested it from an external macOS client.
+In the live local demonstration, a TCP connection refusal identifies an unavailable service while confirming a response at the transport layer.
 
-| Condition | Evidence |
-| --- | --- |
-| TCP/8080 allowed and listening | Successful connection |
-| TCP/8443 blocked by NSG | Timeout; no packets reached the guest |
-| TCP/8081 allowed, no listener (separate test) | External timeout; guest capture showed TCP reset |
-| ICMP and traceroute | Ping failed; traceroute did not reach the VM |
+### Azure infrastructure
 
-The ARM-enriched incident run tested 8080 and 8443 and returned **DEGRADED** health with **HEALTHY** reachability. Azure VM, NIC, VNet, subnet and NSG metadata added context, while the successful TCP connection established reachability.
+I extended the validation to an Ubuntu virtual machine in Azure, running the investigation from an external macOS client.
 
-[Azure live evidence](examples/azure_validation.md) · [Sample host report](examples/sample_output.md)
+| Port | Network and service condition | Observed result |
+|---|---|---|
+| 8080 | Allowed by NSG; service listening | Successful TCP connection |
+| 8081 | Allowed by NSG; no listener (separate test) | External timeout; guest capture showed TCP reset |
+| 8443 | Blocked by NSG | External timeout; no test packets reached guest |
 
-## Continuous integration and release verification
+The main diagnostic run checked ports 8080 and 8443.
 
-GitHub Actions runs six dependency configurations across Python 3.10–3.12, with and without Netmiko, on pull requests and main-branch pushes.
+```text
+Ping:          FAILED — 100% packet loss
+Traceroute:    Target not reached
+TCP/8080:      Connected
+TCP/8443:      Timeout
 
-- **Regression:** 282 tests per Cisco-enabled job; 277 passed and five expected skips per base job.
-- **Execution:** Installed CLI checks, mock isolation and real loopback validation.
-- **Quality and security:** Ruff, CodeQL and pull-request Dependency Review.
-- **Release integrity:** Build archives from the tracked Git tree and verify them before release. The published v4.0.0 artifacts were manually released after verification.
+Overall:       DEGRADED
+Reachability:  HEALTHY
+TCP health:    DEGRADED
+```
+
+Ping alone would have suggested that the virtual machine was unreachable. The successful TCP connection established that the network path to an accessible service was still working.
+
+Azure Resource Manager enrichment provided additional infrastructure context, including the virtual machine, network interface, virtual network, subnet and network security group.
+
+[Azure live validation evidence](examples/azure_validation.md)
+
+### ServiceNow
+
+Host diagnostic reports can be added to ServiceNow incident work notes through an explicit opt-in.
+
+The integration uses simulated HTTP contract tests to verify successful updates, rejected requests and uncertain delivery.
+
+[Example host diagnostic report](examples/sample_output.md)
+
+## Live validation results
+
+I tested the multi-device investigation workflow against healthy network conditions, routing failures, interface changes and incomplete device collection.
+
+| Cisco lab scenario | Execution time | Observed result |
+|---|---:|---|
+| Healthy baseline | 1.542s | Zero findings |
+| BGP adjacency loss | 1.530s | Five observations |
+| Prefix withdrawal | 1.552s | Route loss with BGP established |
+| Administrative interface shutdown | 1.644s | Interface and routing changes |
+| Management connectivity loss | 5.802s | Partial collection; remaining evidence preserved |
+| Restricted routing command | 1.516s | Missing evidence identified |
+| Restored network | 1.519s | Three complete devices; zero findings |
+
+Execution times include evidence collection, analysis and report generation after each lab condition was established.
+
+**All 18 live investigations reproduced identical reports and exit codes during offline replay.**
+
+[Release validation](docs/RELEASE-4.0.0.md#validation) · [Download sanitized evidence](https://github.com/JNHolman/network-incident-pack/releases/download/v4.0.0/network-incident-pack-v4.0.0-evidence.zip)
+
+## Automated testing and release verification
+
+GitHub Actions validates six installation configurations across Python 3.10, 3.11 and 3.12, with and without the optional Cisco dependencies, on pull requests and main-branch pushes.
+
+| Installation profile | Release test results |
+|---|---|
+| Cisco-enabled | 282 passing tests per configuration |
+| Base | 277 passing tests and five expected skips per configuration |
+
+Additional checks cover installed CLI behavior, mock-mode isolation, live loopback diagnostics, Ruff, CodeQL, pull request dependency review and release archive verification against tracked Git contents.
 
 All nine hosted checks on the merged release tree passed.
 
-[GitHub Actions](https://github.com/JNHolman/network-incident-pack/actions) · [Release artifacts and checksums](https://github.com/JNHolman/network-incident-pack/releases/tag/v4.0.0)
+[GitHub Actions](https://github.com/JNHolman/network-incident-pack/actions) · [Release v4.0.0](https://github.com/JNHolman/network-incident-pack/releases/tag/v4.0.0)
 
-## Run it yourself
+## Getting started
 
-Requires Python 3.10+. These commands run without device access or integration credentials:
+Python 3.10 or later is required.
+
+### Run an offline investigation
 
 ```bash
 python -m pip install -e .
 incident-pack investigate --mock --mock-scenario downstream
-incident-pack compare --baseline examples/investigation/baseline.json \
+```
+
+Exit code 3 indicates the expected actionable findings.
+
+### Compare saved network snapshots
+
+```bash
+incident-pack compare \
+  --baseline examples/investigation/baseline.json \
   --current examples/investigation/incident.json
 ```
 
-Exit code 3 is expected when actionable changes are found. Review the [sample investigation](examples/investigation/downstream.md) and [partial-collection report](examples/investigation/partial.md).
-
-For real local TCP and DNS conditions:
+### Run a live local diagnostic
 
 ```bash
-python -m lab.live_demo --scenario service-refused --out-dir ./lab-output
+python -m lab.live_demo \
+  --scenario service-refused \
+  --out-dir ./lab-output
 ```
 
-For authorized device collection, install `python -m pip install -e ".[cisco]"` and follow the [inventory and baseline guide](docs/INVESTIGATION.md#authorized-capture) and [SSH requirements](SECURITY.md#cisco-ios-xe).
+### Collect from authorized Cisco devices
 
-## Validation boundaries
+```bash
+python -m pip install -e ".[cisco]"
+```
 
-The tool is read-only for network devices and does not perform remediation. Routing evidence alone cannot prove an application outage. CML carrier interruption left interface state up; physical carrier loss and repeatable live error-counter increases remain unverified. IOS-XE hid the restricted command rather than issuing an explicit AAA denial. The NetBox experiment used recorded IOS-XE captures, Windows parsing uses fixtures, and ServiceNow uses simulated HTTP contracts.
+Follow the [authorized capture guide](docs/INVESTIGATION.md#authorized-capture) and [Cisco SSH security requirements](SECURITY.md#cisco-ios-xe).
 
-[Validation details](docs/VALIDATION.md) · [IOS-XE lab plan](docs/IOSXE_LAB.md) · [Security](SECURITY.md) · [License](LICENSE)
+## Documentation and evidence
+
+| Category | Resources |
+|---|---|
+| Engineering and architecture | [Engineering decisions](docs/ENGINEERING.md) · [Investigation guide](docs/INVESTIGATION.md) |
+| Examples and demonstrations | [Synthetic network investigation](examples/investigation/downstream.md) · [Synthetic partial collection](examples/investigation/partial.md) · [Host report](examples/sample_output.md) |
+| Validation and release evidence | [Validation results](docs/VALIDATION.md) · [Cisco lab guide](docs/IOSXE_LAB.md) · [Azure evidence](examples/azure_validation.md) · [Release documentation](docs/RELEASE-4.0.0.md) |
+| Security and usage | [Security policy](SECURITY.md) · [Authorized capture](docs/INVESTIGATION.md#authorized-capture) |
+
+## License
+
+See [LICENSE](LICENSE).
