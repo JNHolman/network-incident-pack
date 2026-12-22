@@ -110,23 +110,41 @@ def _raw_outputs(cmds: List[Dict[str, Any]], md_max_lines: int) -> List[str]:
     return lines
 
 
-def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_LINES) -> str:
-    """Convert evidence dict to Markdown format (ServiceNow-ready)."""
-    meta = evidence["meta"]
-    ctx = evidence["context"]
-    dns = evidence.get("dns", {})
-    tcp = evidence.get("tcp", [])
-    ping = evidence.get("ping", {})
-    traceroute = evidence.get("traceroute", {})
-    interfaces = evidence.get("interfaces", {})
-    routes = evidence.get("routes", {})
-    neighbors = evidence.get("neighbors", {})
-    health = evidence.get("health", {})
-    inventory = evidence.get("inventory", {})
-    integrations = evidence.get("integrations", {})
-    cloud = evidence.get("cloud", {})
-    cmds = evidence.get("commands", [])
+def _connectivity_probes(ping: Dict[str, Any], traceroute: Dict[str, Any]) -> List[str]:
+    lines: List[str] = []
+    if ping:
+        received = ping.get("packets_received")
+        sent = ping.get("packets_sent")
+        loss = ping.get("packet_loss_percent")
+        avg_ms = ping.get("avg_latency_ms")
+        details = []
+        if sent is not None and received is not None:
+            details.append(f"received {received}/{sent}")
+        if loss is not None:
+            details.append(f"loss {loss:g}%")
+        if avg_ms is not None:
+            details.append(f"avg {avg_ms:g} ms")
+        lines.extend(_probe_summary("Ping", ping, details))
+    if traceroute:
+        hop_count = traceroute.get("hop_count", 0)
+        timeout_hops = traceroute.get("timeout_hops", 0)
+        target_reached = traceroute.get("target_reached")
+        details = []
+        if hop_count:
+            details.append(f"{hop_count} hops observed")
+        if timeout_hops:
+            details.append(f"{timeout_hops} timeout hop{'s' if timeout_hops != 1 else ''}")
+        if target_reached is True:
+            details.append("target reached")
+        elif target_reached is False:
+            details.append("target not reached")
+        lines.extend(_probe_summary("Traceroute", traceroute, details))
+    return lines
 
+
+def _metadata(evidence: Dict[str, Any]) -> List[str]:
+    meta = evidence["meta"]
+    inventory = evidence.get("inventory", {})
     lines: List[str] = []
     lines.append("# Incident Evidence Pack")
     lines.append("")
@@ -149,7 +167,25 @@ def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_
         if inventory and inventory.get(key):
             lines.append(f"- {label}: `{inventory[key]}`")
     lines.append("")
+    return lines
 
+
+def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_LINES) -> str:
+    """Convert evidence dict to Markdown format (ServiceNow-ready)."""
+    ctx = evidence["context"]
+    dns = evidence.get("dns", {})
+    tcp = evidence.get("tcp", [])
+    ping = evidence.get("ping", {})
+    traceroute = evidence.get("traceroute", {})
+    interfaces = evidence.get("interfaces", {})
+    routes = evidence.get("routes", {})
+    neighbors = evidence.get("neighbors", {})
+    health = evidence.get("health", {})
+    integrations = evidence.get("integrations", {})
+    cloud = evidence.get("cloud", {})
+    cmds = evidence.get("commands", [])
+
+    lines = _metadata(evidence)
     lines.extend(_cloud_summary(cloud))
 
     if health:
@@ -193,33 +229,7 @@ def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_
         else:
             answers = ", ".join(dns.get("answers", [])) or "none"
             lines.append(f"- DNS: ✅ `{dns.get('name')}` -> {answers}")
-    if ping:
-        received = ping.get("packets_received")
-        sent = ping.get("packets_sent")
-        loss = ping.get("packet_loss_percent")
-        avg_ms = ping.get("avg_latency_ms")
-        details = []
-        if sent is not None and received is not None:
-            details.append(f"received {received}/{sent}")
-        if loss is not None:
-            details.append(f"loss {loss:g}%")
-        if avg_ms is not None:
-            details.append(f"avg {avg_ms:g} ms")
-        lines.extend(_probe_summary("Ping", ping, details))
-    if traceroute:
-        hop_count = traceroute.get("hop_count", 0)
-        timeout_hops = traceroute.get("timeout_hops", 0)
-        target_reached = traceroute.get("target_reached")
-        details = []
-        if hop_count:
-            details.append(f"{hop_count} hops observed")
-        if timeout_hops:
-            details.append(f"{timeout_hops} timeout hop{'s' if timeout_hops != 1 else ''}")
-        if target_reached is True:
-            details.append("target reached")
-        elif target_reached is False:
-            details.append("target not reached")
-        lines.extend(_probe_summary("Traceroute", traceroute, details))
+    lines.extend(_connectivity_probes(ping, traceroute))
     if interfaces:
         lines.append(
             f"- Interfaces: **{str(interfaces.get('status', 'unknown')).upper()}** "

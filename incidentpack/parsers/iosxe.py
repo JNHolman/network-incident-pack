@@ -94,6 +94,44 @@ def _subnet_group(header: IPv4Network, variable: bool) -> IPv4Network:
     return header.supernet(new_prefix=min(major, header.prefixlen))
 
 
+def _gateway_network(line: str):
+    if line == "Gateway of last resort is not set":
+        return None
+    gateway = re.fullmatch(r"Gateway of last resort is \S+ to network ([\d.]+)", line)
+    if not gateway:
+        raise ValueError("Incomplete gateway declaration")
+    return IPv4Address(gateway[1])
+
+
+def _route_path(line: str, prefix: str, protocol: str) -> dict[str, Any]:
+    hop = distance = metric = interface = None
+    if path := _VIA.fullmatch(line):
+        distance, metric = int(path[1]), int(path[2])
+        hop = str(IPv4Address(path[3]))
+        interface = path[4]
+    elif direct := re.fullmatch(rf"is directly connected,\s*({_INTERFACE})", line):
+        interface = direct[1]
+    else:
+        raise ValueError("Unknown route path")
+    return {
+        "prefix": prefix,
+        "protocol": protocol,
+        "next_hop": hop,
+        "interface": interface,
+        "distance": distance,
+        "metric": metric,
+    }
+
+
+def _validate_gateway_routes(gateway_network, rows):
+    if gateway_network is not None and not rows:
+        raise ValueError("Missing routes for configured gateway")
+    if gateway_network == IPv4Address("0.0.0.0") and not any(
+        r["prefix"] == "0.0.0.0/0" for r in rows
+    ):
+        raise ValueError("Missing advertised default route")
+
+
 def parse_routes(text: str) -> list[dict[str, Any]]:
     """Parse the default IPv4 table, retaining one row per equal-cost path."""
     rows = []
@@ -109,11 +147,7 @@ def parse_routes(text: str) -> list[dict[str, Any]]:
         if line.startswith("Gateway of last resort "):
             if in_table:
                 raise ValueError("Repeated routing table header")
-            if line != "Gateway of last resort is not set":
-                gateway = re.fullmatch(r"Gateway of last resort is \S+ to network ([\d.]+)", line)
-                if not gateway:
-                    raise ValueError("Incomplete gateway declaration")
-                gateway_network = IPv4Address(gateway[1])
+            gateway_network = _gateway_network(line)
             in_table = True
             continue
         if not in_table or not line:
@@ -148,25 +182,7 @@ def parse_routes(text: str) -> list[dict[str, Any]]:
                 continue
         if prefix is None:
             raise ValueError("Missing route prefix")
-        hop = distance = metric = interface = None
-        if path := _VIA.fullmatch(line):
-            distance, metric = int(path[1]), int(path[2])
-            hop = str(IPv4Address(path[3]))
-            interface = path[4]
-        elif direct := re.fullmatch(rf"is directly connected,\s*({_INTERFACE})", line):
-            interface = direct[1]
-        else:
-            raise ValueError("Unknown route path")
-        rows.append(
-            {
-                "prefix": prefix,
-                "protocol": protocol,
-                "next_hop": hop,
-                "interface": interface,
-                "distance": distance,
-                "metric": metric,
-            }
-        )
+        rows.append(_route_path(line, prefix, protocol))
         # Multiple next hops for the same prefix count as one advertised subnet.
         if len(group_prefixes) < expected_subnets:
             group_prefixes.add(prefix)
@@ -175,12 +191,7 @@ def parse_routes(text: str) -> list[dict[str, Any]]:
         pending = False
     if not in_table or pending or len(group_prefixes) < expected_subnets:
         raise ValueError("Incomplete route table")
-    if gateway_network is not None and not rows:
-        raise ValueError("Missing routes for configured gateway")
-    if gateway_network == IPv4Address("0.0.0.0") and not any(
-        r["prefix"] == "0.0.0.0/0" for r in rows
-    ):
-        raise ValueError("Missing advertised default route")
+    _validate_gateway_routes(gateway_network, rows)
     return rows
 
 

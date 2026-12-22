@@ -202,21 +202,7 @@ def _resolve_runtime_plan(
     )
 
 
-def run_incident_pack(
-    request: IncidentPackRequest,
-    *,
-    netbox_client_factory: Optional[Callable[[NetBoxSettings], NetBoxClient]] = None,
-    servicenow_client_factory: Optional[Callable[[ServiceNowSettings], ServiceNowClient]] = None,
-    azure_client_factory: Optional[Callable[[AzureSettings], AzureClient]] = None,
-    mock_builder: Callable[..., Dict[str, Any]] = mock_evidence,
-    live_collector: Callable[..., Dict[str, Any]] = collect_live_evidence,
-    iosxe_collector: Optional[Callable[..., Dict[str, Any]]] = None,
-    progress_callback: Optional[ProgressCallback] = None,
-) -> IncidentPackResult:
-    """Execute one complete incident-pack workflow and return a reusable result object."""
-    resolved_netbox_factory = netbox_client_factory or NetBoxClient
-    resolved_servicenow_factory = servicenow_client_factory or ServiceNowClient
-    resolved_azure_factory = azure_client_factory or AzureClient
+def _collection_options(request: IncidentPackRequest):
     scenario = validate_mock_scenario(request.mock_scenario)
     if not request.mock and scenario != BASELINE_SCENARIO:
         raise ValueError("--mock-scenario requires --mock.")
@@ -234,6 +220,100 @@ def run_incident_pack(
     budget = request.iosxe_budget if request.iosxe_budget is not None else iosxe.DEFAULT_BUDGET
     if request.iosxe:
         validate_iosxe_timeouts(command_timeout, budget)
+    return scenario, command_timeout, budget
+
+
+def _validated_report(evidence):
+    safe = sanitize_report(evidence)
+    validate_report(safe)
+    return safe
+
+
+def _update_incident(request, evidence, client_factory):
+    # Markdown may omit or truncate fields. Check the full report and the exact
+    # note before appending, without letting JSON escapes hide invalid Unicode.
+    try:
+        json.dumps(evidence, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        notes = build_markdown(evidence, md_max_lines=request.md_max_lines)
+        notes.encode("utf-8")
+        Path(request.out_dir).mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=request.out_dir):
+            pass
+    except Exception:
+        raise ReportOutputError(
+            "Report preparation failed. ServiceNow update was not attempted."
+        ) from None
+    try:
+        client = client_factory(ServiceNowSettings.from_env())
+        incident = client.add_work_notes(request.servicenow_update, notes)
+        delivery_status = "updated"
+        evidence.setdefault("integrations", {})["servicenow"] = {
+            "status": delivery_status,
+            "incident": incident.number,
+        }
+        logger.info("Updated ServiceNow incident=%s", incident.number)
+    except ServiceNowError as error:
+        delivery_status = (
+            "uncertain" if isinstance(error, ServiceNowDeliveryUncertain) else "failed"
+        )
+        evidence.setdefault("integrations", {})["servicenow"] = {
+            "status": delivery_status,
+            "incident": request.servicenow_update.strip().upper(),
+            "error": str(error),
+        }
+        logger.error(
+            "ServiceNow update %s: %s", delivery_status, redact_secret_text(str(error))
+        )
+    return delivery_status
+
+
+def _publish_report(request, evidence, progress_callback, delivery_status):
+    # The outcome must survive failure of the report that would normally record it.
+    output_paths = None
+    try:
+        if request.azure_vm_resource_id or request.servicenow_update:
+            evidence = _validated_report(evidence)
+        if progress_callback is not None:
+            progress_callback("report_started", {})
+        output_paths = write_outputs(
+            evidence,
+            out_dir=request.out_dir,
+            md_max_lines=request.md_max_lines,
+        )
+        if progress_callback is not None:
+            progress_callback("report_completed", {"output_paths": output_paths})
+    except Exception as error:
+        if delivery_status is None and (output_paths is not None or not isinstance(error, OSError)):
+            raise
+        message = (
+            "Reports written. Completion callback failed."
+            if output_paths is not None
+            else "Report generation or publication failed."
+        )
+        if delivery_status is not None:
+            message += f" ServiceNow update {delivery_status}."
+            if delivery_status in ("updated", "uncertain"):
+                message += " Check the incident before retrying."
+        raise ReportOutputError(message) from None
+    return evidence, output_paths
+
+
+def run_incident_pack(
+    request: IncidentPackRequest,
+    *,
+    netbox_client_factory: Optional[Callable[[NetBoxSettings], NetBoxClient]] = None,
+    servicenow_client_factory: Optional[Callable[[ServiceNowSettings], ServiceNowClient]] = None,
+    azure_client_factory: Optional[Callable[[AzureSettings], AzureClient]] = None,
+    mock_builder: Callable[..., Dict[str, Any]] = mock_evidence,
+    live_collector: Callable[..., Dict[str, Any]] = collect_live_evidence,
+    iosxe_collector: Optional[Callable[..., Dict[str, Any]]] = None,
+    progress_callback: Optional[ProgressCallback] = None,
+) -> IncidentPackResult:
+    """Execute one complete incident-pack workflow and return a reusable result object."""
+    resolved_netbox_factory = netbox_client_factory or NetBoxClient
+    resolved_servicenow_factory = servicenow_client_factory or ServiceNowClient
+    resolved_azure_factory = azure_client_factory or AzureClient
+    scenario, command_timeout, budget = _collection_options(request)
     plan = _resolve_runtime_plan(request, netbox_client_factory=resolved_netbox_factory)
     resolved = plan.target
     logger.info(
@@ -300,8 +380,7 @@ def run_incident_pack(
                 evidence["device_evidence"] = collect_device()
 
     # Redact recognizable credential content before validation or any external handoff.
-    evidence = sanitize_report(evidence)
-    validate_report(evidence)
+    evidence = _validated_report(evidence)
 
     exit_code = 0
     if request.iosxe:
@@ -333,72 +412,12 @@ def run_incident_pack(
     if request.servicenow_update:
         # Azure context and diagnostics arrived after the initial validation.
         if request.azure_vm_resource_id:
-            evidence = sanitize_report(evidence)
-            validate_report(evidence)
-        # Markdown may omit or truncate fields. Check the full report and the exact
-        # note before appending, without letting JSON escapes hide invalid Unicode.
-        try:
-            json.dumps(evidence, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            notes = build_markdown(evidence, md_max_lines=request.md_max_lines)
-            notes.encode("utf-8")
-            Path(request.out_dir).mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryFile(dir=request.out_dir):
-                pass
-        except Exception:
-            raise ReportOutputError(
-                "Report preparation failed. ServiceNow update was not attempted."
-            ) from None
-        try:
-            client = resolved_servicenow_factory(ServiceNowSettings.from_env())
-            incident = client.add_work_notes(request.servicenow_update, notes)
-            delivery_status = "updated"
-            evidence.setdefault("integrations", {})["servicenow"] = {
-                "status": delivery_status,
-                "incident": incident.number,
-            }
-            logger.info("Updated ServiceNow incident=%s", incident.number)
-        except ServiceNowError as error:
-            delivery_status = (
-                "uncertain" if isinstance(error, ServiceNowDeliveryUncertain) else "failed"
-            )
-            evidence.setdefault("integrations", {})["servicenow"] = {
-                "status": delivery_status,
-                "incident": request.servicenow_update.strip().upper(),
-                "error": str(error),
-            }
-            logger.error(
-                "ServiceNow update %s: %s", delivery_status, redact_secret_text(str(error))
-            )
+            evidence = _validated_report(evidence)
+        delivery_status = _update_incident(request, evidence, resolved_servicenow_factory)
+        if delivery_status != "updated":
             exit_code = 1
 
-    # The outcome must survive failure of the report that would normally record it.
-    output_paths = None
-    try:
-        if request.azure_vm_resource_id or request.servicenow_update:
-            evidence = sanitize_report(evidence)
-            validate_report(evidence)
-        if progress_callback is not None:
-            progress_callback("report_started", {})
-        output_paths = write_outputs(
-            evidence,
-            out_dir=request.out_dir,
-            md_max_lines=request.md_max_lines,
-        )
-        if progress_callback is not None:
-            progress_callback("report_completed", {"output_paths": output_paths})
-    except Exception as error:
-        if delivery_status is None and (output_paths is not None or not isinstance(error, OSError)):
-            raise
-        message = (
-            "Reports written. Completion callback failed."
-            if output_paths is not None
-            else "Report generation or publication failed."
-        )
-        if delivery_status is not None:
-            message += f" ServiceNow update {delivery_status}."
-            if delivery_status in ("updated", "uncertain"):
-                message += " Check the incident before retrying."
-        raise ReportOutputError(message) from None
+    evidence, output_paths = _publish_report(request, evidence, progress_callback, delivery_status)
     logger.info(
         "Incident pack complete json=%s markdown=%s",
         output_paths["json"],

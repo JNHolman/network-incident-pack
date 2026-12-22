@@ -140,10 +140,21 @@ def _count(value: Any) -> bool:
     return type(value) is int and value >= 0
 
 
+def _device_text(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable()
+
+
+def _canonical_ip(value, parser) -> bool:
+    return _device_text(value) and str(parser(value)) == value
+
+
+def _optional_counts(item, keys) -> bool:
+    return all(item[k] is None or _count(item[k]) for k in keys)
+
+
 def _valid_device_item(section: str, item: Mapping[str, Any]) -> bool:
     def text(key: str) -> bool:
-        value = item[key]
-        return isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable()
+        return _device_text(item[key])
 
     if section == "interfaces":
         return (
@@ -152,27 +163,22 @@ def _valid_device_item(section: str, item: Mapping[str, Any]) -> bool:
             and item["oper_state"] in ("up", "down", "reset", "deleted")
             and item["line_protocol"] in ("up", "down", "lowerlayerdown", "unknown")
             and all(item[k] is None or text(k) for k in ("speed", "duplex"))
-            and all(
-                item[k] is None or _count(item[k])
-                for k in ("input_errors", "output_errors", "crc_errors", "output_drops")
-            )
+            and _optional_counts(item, ("input_errors", "output_errors", "crc_errors", "output_drops"))
         )
     if section == "routes":
         return (
-            text("prefix")
-            and str(IPv4Network(item["prefix"])) == item["prefix"]
+            _canonical_ip(item["prefix"], IPv4Network)
             and text("protocol")
             and (
                 item["next_hop"] is None
-                or (text("next_hop") and str(IPv4Address(item["next_hop"])) == item["next_hop"])
+                or _canonical_ip(item["next_hop"], IPv4Address)
             )
             and (item["interface"] is None or text("interface"))
             and (item["next_hop"] is not None or item["interface"] is not None)
-            and all(item[k] is None or _count(item[k]) for k in ("distance", "metric"))
+            and _optional_counts(item, ("distance", "metric"))
         )
     return (
-        text("neighbor")
-        and str(IPv4Address(item["neighbor"])) == item["neighbor"]
+        _canonical_ip(item["neighbor"], IPv4Address)
         and _count(item["remote_as"])
         and item["remote_as"] <= 4294967295
         and text("uptime")
