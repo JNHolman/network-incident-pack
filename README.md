@@ -16,7 +16,9 @@ In a live Cisco lab, it completed a routing failure investigation across three r
 
 I built a Cisco Modeling Labs environment with three Catalyst 8000V routers running IOS-XE 17.15.01a and an Ubuntu collector connected through a separate management network.
 
-![Cisco lab topology](assets/cml-topology.jpg)
+![Cisco lab topology: edge, core and branch routers with a separate management network](assets/cml-topology.jpg)
+
+*Cisco lab: the collector connects to each router through a separate management network, allowing it to gather evidence even when the routing path fails.*
 
 In this network, the branch depends on the core router to reach a destination advertised by the edge router.
 
@@ -24,9 +26,11 @@ The routers exchange this information using Border Gateway Protocol (BGP). If th
 
 I captured a healthy baseline and shut down the BGP connection between edge and core to see whether Network Incident Pack could identify the resulting changes across the network.
 
-![Live BGP investigation](assets/cml-bgp-investigation.jpg)
+![Live BGP investigation showing five findings across three routers](assets/cml-bgp-investigation.jpg)
 
-The investigation collected all three routers and identified five observations:
+*Live investigation: evidence from three routers reveals five routing changes in 1.53 seconds.*
+
+The investigation collected evidence from all three routers:
 
 - Edge lost its BGP adjacency with core.
 - Core lost its BGP adjacency with edge.
@@ -46,7 +50,7 @@ I integrated NetBox, a network inventory and infrastructure management platform,
 
 Using recorded Cisco lab captures and a live NetBox 4.2.9 API, I verified the correlation workflow against three routers, 13 interfaces, eight IP assignments and two reciprocal network links.
 
-Before the failure, the branch reached `203.0.113.0/24` through next hop `192.0.2.5`. The correlation engine matched that address to the core router, verified the documented connection and identified that both routers had lost the same route.
+Before the failure, the branch router’s routing table showed a path to `203.0.113.0/24` through the core router at `192.0.2.5`. The correlation engine matched that address to the core router, verified the documented connection and identified that both routers had lost the same route.
 
 The resulting investigation reported:
 
@@ -67,7 +71,7 @@ That behavior is deliberate. An incorrect diagnosis can send engineers toward th
 
 The complete NetBox validation covered healthy controls, BGP loss, prefix withdrawal, missing inventory and restored inventory. All six sanitized comparisons reproduced their findings, evidence references, confidence levels and exit codes.
 
-[NetBox validation results](docs/VALIDATION.md)
+[NetBox validation results](docs/VALIDATION.md#netbox)
 
 ## What an investigation produces
 
@@ -174,7 +178,7 @@ In the live local demonstration, a TCP connection refusal identifies an unavaila
 
 ### Azure infrastructure
 
-I extended the validation to an Ubuntu virtual machine in Azure, running the investigation from an external macOS client.
+I extended the validation to an Ubuntu virtual machine in Azure, running the investigation from an external macOS client. An Azure network security group (NSG) controlled which connections were allowed.
 
 | Port | Network and service condition | Observed result |
 |---|---|---|
@@ -207,7 +211,7 @@ Host diagnostic reports can be added to ServiceNow incident work notes through a
 
 The integration uses simulated HTTP contract tests to verify successful updates, rejected requests and uncertain delivery.
 
-[Example host diagnostic report](examples/sample_output.md)
+[Synthetic host diagnostic report](examples/sample_output.md)
 
 ## Live validation results
 
@@ -279,14 +283,14 @@ python -m lab.live_demo \
 python -m pip install -e ".[cisco]"
 ```
 
-Follow the [authorized capture guide](docs/INVESTIGATION.md#authorized-capture) and [Cisco SSH security requirements](SECURITY.md#cisco-ios-xe).
+Follow the [authorized capture guide](docs/INVESTIGATION.md#authorized-capture) and [Cisco SSH security requirements](SECURITY.md#multi-device-snapshots-and-investigations).
 
 ## Documentation and evidence
 
 | Category | Resources |
 |---|---|
 | Engineering and architecture | [Engineering decisions](docs/ENGINEERING.md) · [Investigation guide](docs/INVESTIGATION.md) |
-| Examples and demonstrations | [Synthetic network investigation](examples/investigation/downstream.md) · [Synthetic partial collection](examples/investigation/partial.md) · [Host report](examples/sample_output.md) |
+| Examples and demonstrations | [Synthetic network investigation](examples/investigation/downstream.md) · [Synthetic partial collection](examples/investigation/partial.md) · [Synthetic host report](examples/sample_output.md) |
 | Validation and release evidence | [Validation results](docs/VALIDATION.md) · [Cisco lab guide](docs/IOSXE_LAB.md) · [Azure evidence](examples/azure_validation.md) · [Release documentation](docs/RELEASE-4.0.0.md) |
 | Security and usage | [Security policy](SECURITY.md) · [Authorized capture](docs/INVESTIGATION.md#authorized-capture) |
 
