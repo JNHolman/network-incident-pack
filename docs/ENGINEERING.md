@@ -2,7 +2,7 @@
 
 This document explains how Network Incident Pack is put together and why the main engineering choices were made. The goal is to keep the design understandable to an engineer reviewing the project without turning the documentation into an implementation manual.
 
-## Application flow
+## Host diagnostic workflow
 
 ```mermaid
 flowchart TD
@@ -21,7 +21,31 @@ flowchart TD
 
 The CLI is only an entry point. The reusable application service performs the actual workflow.
 
-## What each stage is doing
+## Multi-device investigation workflow
+
+```mermaid
+flowchart TD
+    A[Explicitly selected IOS-XE devices] --> B[Bounded read-only SSH collection]
+    B --> C[Normalize observations and record coverage]
+    C --> D[Current snapshot]
+    E[Operator-selected baseline] --> F[Compare snapshots]
+    D --> F
+    N[Optional NetBox topology] --> F
+    F --> G[Confirmed changes and evidence-backed inferences]
+    G --> H[JSON and Markdown investigation reports]
+```
+
+The snapshot workflow records UTC capture windows, per-command coverage, interface state and counters, IPv4 routes and BGP neighbors. Each device has its own collection session; bounded concurrency allows successful devices to remain available when another device fails.
+
+The investigation workflow compares stable device and interface identities, preserves multiple routing next hops, distinguishes missing evidence from an observed empty table and accounts for counter resets. Confirmed observations remain separate from possible causes and downstream impact. Incomplete evidence limits attribution rather than being treated as proof of a failure.
+
+Optional NetBox enrichment uses explicit device IDs and reciprocal interface relationships. Matching prior next hops and missing prefixes can support a downstream dependency; partial topology suppresses cross-device attribution. Inventory does not expand the authorized SSH target list.
+
+Saved snapshots can be compared offline without contacting devices. Snapshot and investigation reports use separate v1 schemas; host reports retain schema v2. Multi-device investigations do not perform remediation or send work notes to ServiceNow.
+
+See the [investigation guide](INVESTIGATION.md) and [release validation](RELEASE-4.0.0.md#validation).
+
+## What each host diagnostic stage is doing
 
 ### 1. Resolve the target and effective policy
 
@@ -54,7 +78,7 @@ Independent I/O work uses bounded thread pools so slow checks do not have to run
 
 Supported command output is normalized into cross-platform structures that the health engine can evaluate consistently.
 
-The original command output is also retained. Structured data is useful for automation, but the raw evidence is still valuable during escalation or when a parser does not capture every detail an engineer wants to inspect.
+The original host command output is also retained. Raw IOS-XE transcripts are discarded after parsing. Structured data is useful for automation, but the raw evidence is still valuable during escalation or when a parser does not capture every detail an engineer wants to inspect.
 
 ### 4. Evaluate the evidence together
 
@@ -132,9 +156,9 @@ The optional schema v2 `device_evidence` object holds interfaces, default-table 
 
 ### Raw plus structured evidence
 
-The parser output gives the application stable fields to reason about. The raw command output gives the engineer the original evidence.
+The parser output gives the application stable fields to reason about. For host diagnostics, raw command output gives the engineer the original evidence. IOS-XE collection retains structured observations rather than raw transcripts.
 
-The project keeps both because incident automation should make evidence easier to use, not remove the ability to inspect it.
+The host workflow keeps both because incident automation should make evidence easier to use, not remove the ability to inspect it.
 
 ### External systems remain optional
 
@@ -146,7 +170,7 @@ Release ZIPs are built from the tracked Git tree instead of copying the maintain
 
 ## Scope
 
-Network Incident Pack focuses on host-side incident triage with optional read-only IOS-XE observations.
+Network Incident Pack supports host-side incident triage and read-only multi-device IOS-XE investigations.
 
 It is not intended to become:
 
@@ -155,4 +179,4 @@ It is not intended to become:
 - an infrastructure-provisioning tool
 - a replacement for packet captures, device telemetry, or an engineer's deeper investigation
 
-The value of the project is the repeatable first pass: collect useful evidence, interpret it consistently, and produce a clean incident handoff.
+The value of the project is repeatable evidence collection, consistent interpretation, network change correlation and a clear incident handoff.
