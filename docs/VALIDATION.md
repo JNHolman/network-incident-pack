@@ -110,7 +110,24 @@ The [4.0.0 lab results](RELEASE-4.0.0.md#validation) cover a three-router CML ru
 
 ### NetBox
 
-A temporary NetBox 4.2.9 instance served the real HTTPS API to the investigation workflow. Only the IOS-XE reads were replaced with approved CML evidence. Two reciprocal links supported branch impact through core. An absent device ID suppressed that inference. No production NetBox instance was used.
+A temporary NetBox 4.2.9 instance served the real API over verified loopback HTTPS. The investigation CLI used recorded, approved CML device evidence in place of fresh SSH collection. The view-only account had writes disabled; the application made 40 GET requests.
+
+All nine inventory CSVs passed import form validation. Three device identities, 13 interfaces, eight IP assignments and two reciprocal links matched the intended topology.
+
+| Scenario | Observed result | Exit |
+| --- | --- | ---: |
+| Healthy control | Three complete devices, two links, zero findings | 0 |
+| BGP loss | Five observations; core explanation and downstream branch impact at medium confidence | 3 |
+| Prefix withdrawal | Downstream branch impact at medium confidence; no adjacency loss or causal claim | 3 |
+| Absent device ID | Identity coverage finding; configured targets unchanged | 1 |
+| Absent ID during BGP loss | Partial topology; downstream attribution suppressed; core explanation reduced to low confidence | 1 |
+| Correct ID restored | Complete inventory, two links, zero findings | 0 |
+
+The branch previously reached 203.0.113.0/24 via 192.0.2.5. Its Gi2 interface was linked reciprocally to core Gi3, which owned that next hop. Both devices lost the prefix. This supports a possible downstream dependency, not proof of application unavailability.
+
+All six sanitized comparisons reproduced findings, evidence references, confidence and exit codes. The replay snapshots were labeled synthetic and used masked addresses and new replay times. The absent-ID case does not validate a valid ID assigned to the wrong device. Simultaneous fresh SSH and NetBox collection remains unverified.
+
+See [release validation and evidence](RELEASE-4.0.0.md#validation).
 
 ### ServiceNow
 
@@ -171,7 +188,7 @@ The repository also uses automated checks for behavior that is better proven by 
 
 ## Validation boundaries
 
-Network Incident Pack is currently represented as a host-side network/infrastructure incident automation project.
+Network Incident Pack is represented as a host-side and multi-device network incident automation project.
 
 It is **not** represented as proof of:
 
