@@ -23,6 +23,78 @@ def _links(doc, baseline):
     return links
 
 
+def _forwarding_lookup(devices):
+    forwarding = defaultdict(dict)
+    local = set()
+    for device in devices:
+        name = device["name"]
+        for path in device["evidence"]["routes"]["items"]:
+            if path["protocol"] == "local" and path["prefix"].endswith("/32"):
+                local.add((name, path["interface"], path["prefix"].split("/")[0]))
+            forwarding[name].setdefault(IPv4Network(path["prefix"]), []).append(path)
+
+    @cache  # Scope to this baseline and keep the direct-only constraint in the key.
+    def egress(name, address, *, direct=False):
+        ip = IPv4Address(address)
+        for length in range(32, -1, -1):
+            paths = forwarding[name].get(IPv4Network((ip, length), strict=False))
+            if paths:
+                # A less-specific connected route cannot resolve an ambiguous best match.
+                if direct and any(p["next_hop"] is not None for p in paths):
+                    return None
+                ports = {p["interface"] for p in paths}
+                return next(iter(ports)) if len(ports) == 1 else None
+        return None
+
+    return egress, local
+
+
+def _upstream(name, paths, links, egress, local):
+    """All paths must resolve to one documented peer that owns each next hop."""
+    neighbors = set()
+    for path in paths:
+        hop = path["next_hop"]
+        if not hop:
+            return None
+        port = egress(name, hop, direct=True)
+        if not port or path["interface"] not in (None, port):
+            return None
+        other = links.get((name, port))
+        if not other or (*other, hop) not in local:
+            return None
+        neighbors.add(other[0])
+    return next(iter(neighbors)) if len(neighbors) == 1 else None
+
+
+def _management_failures(current, findings):
+    failed = {
+        d["name"]
+        for d in current["devices"]
+        if d["evidence"]["error_type"]
+        in ("connection_timeout", "connection_failed", "connection_lost")
+    }
+    return [
+        f for f in findings
+        if f["section"] == "coverage"
+        and f["resource"] == "interfaces"
+        and f["after"] == "skipped"
+        and f["before"] == "success"
+        and f["device"] in failed
+    ]
+
+
+def _shared_link_failures(links, by_key, cause):
+    paired = set()
+    for a, b in sorted(links.items()):
+        if a >= b or a[0] == b[0]:
+            continue
+        down = [by_key.get((*end, "INTERFACE_DOWN")) for end in (a, b)]
+        if all(down):
+            cause(f"Shared link disruption between {a[0]} {a[1]} and {b[0]} {b[1]}", "high", down)
+            paired.update((a, b))
+    return paired
+
+
 def correlate(baseline, current, findings, warnings):
     causes, impact = [], []
     links = _links(current, baseline)
@@ -45,38 +117,10 @@ def correlate(baseline, current, findings, warnings):
             }
         )
 
-    forwarding = defaultdict(dict)
-    local = set()
     need_routes = bool(links and lost) or any(f["rule"] == "BGP_ADJACENCY_LOST" for f in findings)
-    for device in baseline["devices"] if need_routes else ():
-        name = device["name"]
-        for path in device["evidence"]["routes"]["items"]:
-            if path["protocol"] == "local" and path["prefix"].endswith("/32"):
-                local.add((name, path["interface"], path["prefix"].split("/")[0]))
-            forwarding[name].setdefault(IPv4Network(path["prefix"]), []).append(path)
+    egress, local = _forwarding_lookup(baseline["devices"] if need_routes else ())
 
-    @cache  # Scope to this baseline and keep the direct-only constraint in the key.
-    def egress(name, address, *, direct=False):
-        ip = IPv4Address(address)
-        for length in range(32, -1, -1):
-            paths = forwarding[name].get(IPv4Network((ip, length), strict=False))
-            if paths:
-                # A less-specific connected route cannot resolve an ambiguous best match.
-                if direct and any(p["next_hop"] is not None for p in paths):
-                    return None
-                ports = {p["interface"] for p in paths}
-                return next(iter(ports)) if len(ports) == 1 else None
-        return None
-
-    paired = set()
-    for a, b in sorted(links.items()):
-        if a >= b or a[0] == b[0]:
-            continue
-        down = [by_key.get((*end, "INTERFACE_DOWN")) for end in (a, b)]
-        if all(down):
-            cause(f"Shared link disruption between {a[0]} {a[1]} and {b[0]} {b[1]}", "high", down)
-            paired.update((a, b))
-
+    paired = _shared_link_failures(links, by_key, cause)
     peer_losses = defaultdict(list)
     for (name, prefix), route in lost.items():
         paths = route["before"]
@@ -85,34 +129,20 @@ def correlate(baseline, current, findings, warnings):
             peer_losses[name, paths[0]["next_hop"]].append(route)
         if not links:
             continue
-        # Require every old path to use the same documented neighbor, whose
-        # local /32 owns the next hop and which also lost this exact prefix.
-        neighbors = set()
-        for path in paths:
-            hop = path["next_hop"]
-            if not hop:
-                break
-            port = egress(name, hop, direct=True)
-            if not port or path["interface"] not in (None, port):
-                break
-            other = links.get((name, port))
-            if not other or (*other, hop) not in local:
-                break
-            neighbors.add(other[0])
-        else:
-            if len(neighbors) == 1:
-                upstream = next(iter(neighbors))
-                source = lost.get((upstream, prefix))
-                if source and upstream != name:
-                    impact.append(
-                        {
-                            "device": name,
-                            "prefix": prefix,
-                            "via": upstream,
-                            "confidence": "low" if unreliable else "medium",
-                            "evidence": [source["id"], route["id"]],
-                        }
-                    )
+        upstream = _upstream(name, paths, links, egress, local)
+        if upstream is None or upstream == name:
+            continue
+        source = lost.get((upstream, prefix))
+        if source:
+            impact.append(
+                {
+                    "device": name,
+                    "prefix": prefix,
+                    "via": upstream,
+                    "confidence": "low" if unreliable else "medium",
+                    "evidence": [source["id"], route["id"]],
+                }
+            )
 
     for f in findings:
         name, key = f["device"], f["resource"]
@@ -141,21 +171,7 @@ def correlate(baseline, current, findings, warnings):
                 )
         elif f["rule"] == "INTERFACE_DOWN" and (name, key) not in paired:
             cause(f"Possible local link disruption on {name} {key}", "low", [f])
-    access = [
-        f
-        for f in findings
-        if f["section"] == "coverage"
-        and f["resource"] == "interfaces"
-        and f["after"] == "skipped"
-        and f["before"] == "success"
-    ]
-    failed = {
-        d["name"]
-        for d in current["devices"]
-        if d["evidence"]["error_type"]
-        in ("connection_timeout", "connection_failed", "connection_lost")
-    }
-    failures = [f for f in access if f["device"] in failed]
+    failures = _management_failures(current, findings)
     if len(failures) > 1:
         cause(
             "Possible shared management-path failure. Device outages are unconfirmed",

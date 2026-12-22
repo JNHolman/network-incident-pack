@@ -96,15 +96,22 @@ class DemoRenderer:
         if detail:
             print(f"{'':20}{detail}")
 
+    STARTS = {
+        "dns_started": ("dns", "DNS", "resolving..."),
+        "collection_started": ("collection", "Collection quality", "evaluating..."),
+        "health_started": ("health", "Health decision", "evaluating..."),
+        "report_started": ("report", "Report", "writing..."),
+    }
+
     def progress(self, event: str, payload: Dict[str, object]) -> None:
-        if event == "dns_started":
-            self.start("dns", "DNS", "resolving...")
+        if event in self.STARTS:
+            self.start(*self.STARTS[event])
             return
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            result = {}
 
         if event == "dns_completed":
-            result = payload.get("result") or {}
-            if not isinstance(result, dict):
-                result = {}
             answers = list(result.get("answers") or [])
             if result.get("error"):
                 self.finish(
@@ -118,61 +125,25 @@ class DemoRenderer:
                 self.finish("dns", "DNS", "HEALTHY", f"Resolved to {answer_text}")
             return
 
-        if event == "host_started":
+        if event in ("host_started", "host_completed"):
             section = str(payload.get("section") or "command")
             label, verb = self.HOST_STAGES.get(section, self.HOST_STAGES["command"])
-            self.start(f"host:{section}", label, verb)
-            return
-
-        if event == "host_completed":
-            section = str(payload.get("section") or "command")
-            label, _ = self.HOST_STAGES.get(section, self.HOST_STAGES["command"])
-            result = payload.get("result") or {}
-            if not isinstance(result, dict):
-                result = {}
-            status = str(result.get("status") or "complete").upper()
-            detail = self._host_detail(section, result)
-            self.finish(f"host:{section}", label, status, detail)
-            return
-
-        if event == "tcp_started":
-            port = int(payload.get("port") or 0)
-            self.start(f"tcp:{port}", f"TCP {port}", "connecting...")
-            return
-
-        if event == "tcp_completed":
-            port = int(payload.get("port") or 0)
-            result = payload.get("result") or {}
-            if not isinstance(result, dict):
-                result = {}
-            if result.get("ok") is True:
-                self.finish(
-                    f"tcp:{port}",
-                    f"TCP {port}",
-                    "CONNECTED",
-                    "Requested service accepted the connection.",
-                )
-                return
-
-            error_type = str(result.get("error_type") or "failed")
-            state = error_type.replace("_", " ").upper()
-            if error_type == "connection_refused":
-                detail = "RST received: host reachable; requested service is not listening."
-            elif error_type == "timeout":
-                detail = "No TCP response before timeout; this alone does not prove host failure."
+            if event == "host_started":
+                self.start(f"host:{section}", label, verb)
             else:
-                detail = str(result.get("error") or "TCP check failed.")
-            self.finish(f"tcp:{port}", f"TCP {port}", state, detail)
+                status = str(result.get("status") or "complete").upper()
+                self.finish(f"host:{section}", label, status, self._host_detail(section, result))
             return
 
-        if event == "collection_started":
-            self.start("collection", "Collection quality", "evaluating...")
+        if event in ("tcp_started", "tcp_completed"):
+            port = int(payload.get("port") or 0)
+            if event == "tcp_started":
+                self.start(f"tcp:{port}", f"TCP {port}", "connecting...")
+            else:
+                self._tcp_completed(port, result)
             return
 
         if event == "collection_completed":
-            result = payload.get("result") or {}
-            if not isinstance(result, dict):
-                result = {}
             incomplete = int(result.get("commands_failed") or 0) + int(
                 result.get("parser_errors") or 0
             )
@@ -184,46 +155,59 @@ class DemoRenderer:
             self.finish("collection", "Collection quality", state, detail)
             return
 
-        if event == "health_started":
-            self.start("health", "Health decision", "evaluating...")
-            return
-
         if event == "health_completed":
-            result = payload.get("result") or {}
-            if not isinstance(result, dict):
-                result = {}
-            self.finish(
-                "health",
-                "Health decision",
-                str(result.get("status") or "unknown").upper(),
-            )
-            components = result.get("components") or {}
-            if not isinstance(components, dict):
-                components = {}
-            tcp = components.get("tcp") or {}
-            if not isinstance(tcp, dict):
-                tcp = {}
-            print(
-                self._format(
-                    "Reachability",
-                    str(result.get("reachability") or "unknown").upper(),
-                )
-            )
-            print(
-                self._format(
-                    "TCP service health",
-                    str(tcp.get("status") or "unknown").upper(),
-                )
-            )
-            return
-
-        if event == "report_started":
-            self.start("report", "Report", "writing...")
+            self._health_completed(result)
             return
 
         if event == "report_completed":
             self.finish("report", "Report", "WRITTEN", "JSON + Markdown saved")
             return
+
+    def _tcp_completed(self, port, result):
+        if result.get("ok") is True:
+            self.finish(
+                f"tcp:{port}",
+                f"TCP {port}",
+                "CONNECTED",
+                "Requested service accepted the connection.",
+            )
+            return
+
+        error_type = str(result.get("error_type") or "failed")
+        state = error_type.replace("_", " ").upper()
+        if error_type == "connection_refused":
+            detail = "RST received: host reachable; requested service is not listening."
+        elif error_type == "timeout":
+            detail = "No TCP response before timeout; this alone does not prove host failure."
+        else:
+            detail = str(result.get("error") or "TCP check failed.")
+        self.finish(f"tcp:{port}", f"TCP {port}", state, detail)
+        return
+
+    def _health_completed(self, result):
+        self.finish(
+            "health",
+            "Health decision",
+            str(result.get("status") or "unknown").upper(),
+        )
+        components = result.get("components") or {}
+        if not isinstance(components, dict):
+            components = {}
+        tcp = components.get("tcp") or {}
+        if not isinstance(tcp, dict):
+            tcp = {}
+        print(
+            self._format(
+                "Reachability",
+                str(result.get("reachability") or "unknown").upper(),
+            )
+        )
+        print(
+            self._format(
+                "TCP service health",
+                str(tcp.get("status") or "unknown").upper(),
+            )
+        )
 
     @staticmethod
     def _host_detail(section: str, result: Dict[str, object]) -> str:

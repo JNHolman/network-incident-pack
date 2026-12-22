@@ -133,6 +133,50 @@ class NetBoxClient:
             params=params,
         )
 
+    @staticmethod
+    def _validate_continuation(endpoint, nxt, device_id, offset):
+        url = urlsplit(urljoin(endpoint.geturl(), nxt))
+        if (
+            url.scheme != "https"
+            or url.hostname != endpoint.hostname
+            or (443 if url.port is None else url.port)
+            != (443 if endpoint.port is None else endpoint.port)
+            or url.username is not None
+            or url.fragment
+            or url.path != endpoint.path
+            or "\\" in nxt
+            or not nxt.isascii()
+            or not nxt.isprintable()
+            or any(c.isspace() for c in nxt)
+        ):
+            raise NetBoxError("Unsafe continuation")
+        query = parse_qs(url.query, strict_parsing=True, keep_blank_values=True)
+        if (
+            query.get("offset") != [str(offset)]
+            or query.get("device_id") != [str(device_id)]
+            or set(query) - {"device_id", "limit", "offset"}
+        ):
+            raise NetBoxError("Unexpected pagination scope")
+
+    def _device_state(self, device_id):
+        page = self._dcim("devices", id=device_id, limit=2)
+        if (
+            type(page["count"]) is not int
+            or not isinstance(page["results"], list)
+            or page["next"] is not None
+        ):
+            return "unavailable"
+        if page["count"] == 0 and page["results"] == []:
+            return "unmatched"
+        if (
+            page["count"] != 1
+            or len(page["results"]) != 1
+            or type(page["results"][0]["id"]) is not int
+            or page["results"][0]["id"] != device_id
+        ):
+            return "unavailable"
+        return "partial"
+
     def _interfaces(self, device_id):
         """NetBox 4.2 offset pagination. Rebuild requests from trusted inputs only."""
         offset = 0
@@ -163,29 +207,8 @@ class NetBoxClient:
                 return
             if not rows or len(seen) >= count or not isinstance(nxt, str):
                 raise NetBoxError("Invalid continuation")
-            url = urlsplit(urljoin(endpoint.geturl(), nxt))
-            if (
-                url.scheme != "https"
-                or url.hostname != endpoint.hostname
-                or (443 if url.port is None else url.port)
-                != (443 if endpoint.port is None else endpoint.port)
-                or url.username is not None
-                or url.fragment
-                or url.path != endpoint.path
-                or "\\" in nxt
-                or not nxt.isascii()
-                or not nxt.isprintable()
-                or any(c.isspace() for c in nxt)
-            ):
-                raise NetBoxError("Unsafe continuation")
-            query = parse_qs(url.query, strict_parsing=True, keep_blank_values=True)
             offset = len(seen)
-            if (
-                query.get("offset") != [str(offset)]
-                or query.get("device_id") != [str(device_id)]
-                or set(query) - {"device_id", "limit", "offset"}
-            ):
-                raise NetBoxError("Unexpected pagination scope")
+            self._validate_continuation(endpoint, nxt, device_id, offset)
         raise NetBoxError("Page limit reached")
 
     def topology(self, targets):
@@ -212,24 +235,9 @@ class NetBoxClient:
                 continue
             states[name] = "unavailable"
             try:
-                page = self._dcim("devices", id=device_id, limit=2)
-                if (
-                    type(page["count"]) is not int
-                    or not isinstance(page["results"], list)
-                    or page["next"] is not None
-                ):
+                states[name] = self._device_state(device_id)
+                if states[name] != "partial":
                     continue
-                if page["count"] == 0 and page["results"] == []:
-                    states[name] = "unmatched"
-                    continue
-                if (
-                    page["count"] != 1
-                    or len(page["results"]) != 1
-                    or type(page["results"][0]["id"]) is not int
-                    or page["results"][0]["id"] != device_id
-                ):
-                    continue
-                states[name] = "partial"
                 for row in self._interfaces(device_id):
                     local = endpoint(row)
                     peers = row["link_peers"]

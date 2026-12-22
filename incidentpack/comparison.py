@@ -55,6 +55,21 @@ def indexed_links(doc):
     }
 
 
+def _compare_topology(baseline, current, differences, warnings):
+    if any(s["topology"]["status"] != "complete" for s in (baseline, current)):
+        return
+    a_links, b_links = indexed_links(baseline), indexed_links(current)
+    ids = [{d["netbox_id"] for d in doc["devices"]} for doc in (baseline, current)]
+    shared_ids = ids[0] & ids[1]
+    for key in sorted(a_links.keys() ^ b_links.keys()):
+        if not any(side[0] in shared_ids for side in key):
+            continue
+        label = f"interface IDs {key[0][1]} and {key[1][1]}"
+        differences.append((None, "topology", label, a_links.get(key), b_links.get(key)))
+    if a_links != b_links:
+        warnings.append("Documented links differ between captures.")
+
+
 def compare(baseline, current):
     for doc in (baseline, current):
         validate_snapshot(doc)
@@ -99,14 +114,5 @@ def compare(baseline, current):
             differences.extend(
                 (name, section, *delta) for delta in _changes(section, x["items"], y["items"])
             )
-    if all(s["topology"]["status"] == "complete" for s in (baseline, current)):
-        a_links, b_links = indexed_links(baseline), indexed_links(current)
-        ids = [{d["netbox_id"] for d in doc["devices"]} for doc in (baseline, current)]
-        for key in sorted(a_links.keys() ^ b_links.keys()):
-            if not any(side[0] in ids[0] & ids[1] for side in key):
-                continue
-            label = f"interface IDs {key[0][1]} and {key[1][1]}"
-            differences.append((None, "topology", label, a_links.get(key), b_links.get(key)))
-        if a_links != b_links:
-            warnings.append("Documented links differ between captures.")
+    _compare_topology(baseline, current, differences, warnings)
     return differences, warnings
