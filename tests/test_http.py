@@ -1,3 +1,4 @@
+import traceback
 import unittest
 from unittest import mock
 
@@ -44,6 +45,23 @@ class JsonApiClientTests(unittest.TestCase):
         result = self.client.request_json("GET", "https://example.test/api")
         self.assertEqual(result, {"ok": True})
         self.assertEqual(self.session.request.call_count, 2)
+
+    def test_transport_messages_are_never_forwarded_or_chained(self):
+        for method, error, calls in (
+            ("GET", requests.Timeout, 3),
+            ("GET", requests.ConnectionError, 3),
+            ("GET", requests.exceptions.InvalidHeader, 1),
+            ("GET", ValueError, 1),
+            ("PATCH", requests.ConnectionError, 1),
+        ):
+            with self.subTest(method=method, error=error):
+                self.session.reset_mock()
+                self.session.request.side_effect = error("PRIVATE opaque transport details")
+                with self.assertRaises(ApiError) as caught:
+                    self.client.request_json(method, "https://example.test/api")
+                self.assertEqual(self.session.request.call_count, calls)
+                self.assertIn(error.__name__, str(caught.exception))
+                self.assertNotIn("PRIVATE", "".join(traceback.format_exception(caught.exception)))
 
     def test_400_is_not_retried(self):
         self.session.request.return_value = _Response(400, {"error": "bad"}, "bad request")

@@ -25,6 +25,10 @@ class ServiceNowTests(unittest.TestCase):
             invalid_json,
             mock.Mock(status_code=200, **{"json.return_value": {}}),
             mock.Mock(status_code=200, **{"json.return_value": {"result": {"sys_id": "other"}}}),
+            mock.Mock(
+                status_code=200,
+                **{"json.return_value": {"result": {"sys_id": "abc123", "number": "INC999"}}},
+            ),
         ):
             with self.subTest(outcome=outcome):
                 session = mock.Mock()
@@ -42,10 +46,29 @@ class ServiceNowTests(unittest.TestCase):
                 )
                 sleep.assert_called_once()
 
+    def test_unconfirmed_lookup_never_appends(self):
+        http = mock.Mock()
+        client = ServiceNowClient(ServiceNowSettings("https://example.test", "u", "p"), http)
+        row = {"sys_id": "abc123", "number": "INC123"}
+        for rows in (
+            [{"sys_id": "abc123"}],
+            [{**row, "number": "INC999"}],
+            [row, row],
+            [{**row, "sys_id": "invalid/id"}],
+        ):
+            with self.subTest(rows=rows):
+                http.reset_mock()
+                http.request_json.return_value = {"result": rows}
+                with self.assertRaises(ServiceNowError):
+                    client.add_work_notes("INC123", "notes")
+                http.request_json.assert_called_once()
+                self.assertEqual(http.request_json.call_args.args[0], "GET")
+                self.assertEqual(http.request_json.call_args.kwargs["params"]["sysparm_limit"], 2)
+
     def test_rejected_append_is_a_definite_failure(self):
         session = mock.Mock()
         lookup = mock.Mock(status_code=200)
-        lookup.json.return_value = {"result": [{"sys_id": "abc123"}]}
+        lookup.json.return_value = {"result": [{"sys_id": "abc123", "number": "INC123"}]}
         session.request.side_effect = [lookup, mock.Mock(status_code=403, text="denied")]
         client = ServiceNowClient(
             ServiceNowSettings("https://example.test", "user", "secret"),

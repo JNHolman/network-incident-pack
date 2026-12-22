@@ -1,6 +1,7 @@
 """Explain changes only where the recorded interfaces or forwarding paths connect them."""
 
 from collections import defaultdict
+from functools import cache
 from ipaddress import IPv4Address, IPv4Network
 
 from incidentpack.comparison import indexed_links
@@ -46,13 +47,15 @@ def correlate(baseline, current, findings, warnings):
 
     forwarding = defaultdict(dict)
     local = set()
-    for device in baseline["devices"]:
+    need_routes = bool(links and lost) or any(f["rule"] == "BGP_ADJACENCY_LOST" for f in findings)
+    for device in baseline["devices"] if need_routes else ():
         name = device["name"]
         for path in device["evidence"]["routes"]["items"]:
             if path["protocol"] == "local" and path["prefix"].endswith("/32"):
                 local.add((name, path["interface"], path["prefix"].split("/")[0]))
             forwarding[name].setdefault(IPv4Network(path["prefix"]), []).append(path)
 
+    @cache  # Scope to this baseline and keep the direct-only constraint in the key.
     def egress(name, address, *, direct=False):
         ip = IPv4Address(address)
         for length in range(32, -1, -1):
@@ -80,6 +83,8 @@ def correlate(baseline, current, findings, warnings):
         peers = {p["next_hop"] for p in paths}
         if len(peers) == 1 and all(p["protocol"] == "bgp" for p in paths):
             peer_losses[name, paths[0]["next_hop"]].append(route)
+        if not links:
+            continue
         # Require every old path to use the same documented neighbor, whose
         # local /32 owns the next hop and which also lost this exact prefix.
         neighbors = set()

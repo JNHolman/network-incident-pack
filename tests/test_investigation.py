@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from incidentpack.investigation_scenarios import scenario_snapshot
 from incidentpack.reporting.incident import investigate, markdown
-from incidentpack.reporting.snapshot import utc, validate_snapshot
+from incidentpack.reporting.snapshot import coverage, utc, validate_snapshot
 
 
 def rules(report):
@@ -41,6 +41,47 @@ class InvestigationTests(unittest.TestCase):
                 )
         current["topology"]["links"].pop()
         self.assertFalse(investigate(self.before, current)["potential_impact"])
+
+    def test_repeated_hops_reuse_egress_only_within_one_investigation(self):
+        from ipaddress import IPv4Address
+
+        current = scenario_snapshot("healthy")
+        paths = items(self.before, "branch", "routes")
+        paths.extend({**paths[-1], "prefix": f"10.0.{i}.0/24"} for i in range(10))
+        with patch("incidentpack.correlation.IPv4Address", wraps=IPv4Address) as lookup:
+            for _ in range(2):
+                result = investigate(self.before, current)
+                self.assertEqual(len(result["observations"]), 10)
+                lookup.assert_called_once_with("192.0.2.5")
+                lookup.reset_mock()
+            for doc in (self.before, current):
+                doc["topology"].update(
+                    status="disabled", links=[], devices={}, started_at=None, finished_at=None
+                )
+            self.assertEqual(len(investigate(self.before, current)["observations"]), 10)
+            lookup.assert_not_called()
+
+    def test_saved_ambiguous_interface_names_rejected_in_both_orders(self):
+        links = self.before["topology"]["links"]
+        links[1][0]["name"] = links[0][1]["name"]
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                investigate(self.before, scenario_snapshot("downstream"))
+            links.reverse()
+
+    def test_session_failure_after_commands_limits_all_attributions_once(self):
+        for index in (0, 1):
+            baseline, current = deepcopy(self.before), scenario_snapshot("downstream")
+            partial = (baseline, current)[index]
+            partial["devices"][1]["evidence"].update(status="partial", error_type="session_error")
+            partial["coverage"] = coverage(partial["devices"])
+            report = investigate(baseline, current)
+            self.assertEqual(report["exit_code"], 1)
+            self.assertEqual(
+                [cause["confidence"] for cause in report["probable_causes"]],
+                ["medium", "low", "low"],
+            )
+            self.assertEqual(report["potential_impact"][0]["confidence"], "low")
 
     def test_alternate_path_or_missing_next_hop_ownership_suppresses_impact(self):
         for kind in ("ecmp", "unknown"):

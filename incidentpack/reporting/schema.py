@@ -9,19 +9,10 @@ from ipaddress import IPv4Address, IPv4Network
 from typing import Any, List, TypedDict
 
 from incidentpack.collectors.iosxe import COMMANDS, MAX_ROWS
-from incidentpack.security import redact_secret_text
+from incidentpack.security import is_secret_key, redact_secret_text
 
 CURRENT_SCHEMA_VERSION = 2
 _ALLOWED_HEALTH = {"healthy", "degraded", "failed", "unknown"}
-_FORBIDDEN_SECRET_KEYS = {
-    "password",
-    "passwd",
-    "token",
-    "secret",
-    "authorization",
-    "api_key",
-    "apikey",
-}
 _PARSE_SECTIONS = ("interfaces", "routes", "neighbors", "ping", "traceroute")
 
 
@@ -106,7 +97,7 @@ def _find_forbidden_key(value: Any, path: str = "report") -> str:
     if isinstance(value, Mapping):
         for key, child in value.items():
             key_text = str(key)
-            if key_text.lower() in _FORBIDDEN_SECRET_KEYS:
+            if is_secret_key(key_text):
                 return f"{path}.{key_text}"
             found = _find_forbidden_key(child, f"{path}.{key_text}")
             if found:
@@ -333,6 +324,6 @@ def validate_report(evidence: Mapping[str, Any]) -> None:
         )
 
     try:
-        json.dumps(evidence)
+        json.dumps(evidence, allow_nan=False)
     except (TypeError, ValueError) as error:
         raise ReportValidationError(f"Report is not JSON serializable: {error}") from error

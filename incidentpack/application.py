@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,6 +61,10 @@ from incidentpack.validation import (
 
 logger = logging.getLogger(__name__)
 DEFAULT_MD_MAX_LINES = 40
+
+
+class ReportOutputError(OSError):
+    """Safe publication failure with the ticket outcome, if requested."""
 
 
 @dataclass(frozen=True)
@@ -323,42 +329,76 @@ def run_incident_pack(
             logger.error("Azure enrichment failed: %s", redact_secret_text(str(error)))
             exit_code = 1
 
+    delivery_status = None
     if request.servicenow_update:
         # Azure context and diagnostics arrived after the initial validation.
         if request.azure_vm_resource_id:
             evidence = sanitize_report(evidence)
             validate_report(evidence)
+        # Markdown may omit or truncate fields. Check the full report and the exact
+        # note before appending, without letting JSON escapes hide invalid Unicode.
         try:
+            json.dumps(evidence, ensure_ascii=False, allow_nan=False).encode("utf-8")
             notes = build_markdown(evidence, md_max_lines=request.md_max_lines)
+            notes.encode("utf-8")
+            Path(request.out_dir).mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryFile(dir=request.out_dir):
+                pass
+        except Exception:
+            raise ReportOutputError(
+                "Report preparation failed. ServiceNow update was not attempted."
+            ) from None
+        try:
             client = resolved_servicenow_factory(ServiceNowSettings.from_env())
             incident = client.add_work_notes(request.servicenow_update, notes)
+            delivery_status = "updated"
             evidence.setdefault("integrations", {})["servicenow"] = {
-                "status": "updated",
+                "status": delivery_status,
                 "incident": incident.number,
             }
             logger.info("Updated ServiceNow incident=%s", incident.number)
         except ServiceNowError as error:
-            status = "uncertain" if isinstance(error, ServiceNowDeliveryUncertain) else "failed"
+            delivery_status = (
+                "uncertain" if isinstance(error, ServiceNowDeliveryUncertain) else "failed"
+            )
             evidence.setdefault("integrations", {})["servicenow"] = {
-                "status": status,
+                "status": delivery_status,
                 "incident": request.servicenow_update.strip().upper(),
                 "error": str(error),
             }
-            logger.error("ServiceNow update %s: %s", status, redact_secret_text(str(error)))
+            logger.error(
+                "ServiceNow update %s: %s", delivery_status, redact_secret_text(str(error))
+            )
             exit_code = 1
 
-    # Integrations mutate the report, so sanitize and enforce the contract again.
-    evidence = sanitize_report(evidence)
-    validate_report(evidence)
-    if progress_callback is not None:
-        progress_callback("report_started", {})
-    output_paths = write_outputs(
-        evidence,
-        out_dir=request.out_dir,
-        md_max_lines=request.md_max_lines,
-    )
-    if progress_callback is not None:
-        progress_callback("report_completed", {"output_paths": output_paths})
+    # The outcome must survive failure of the report that would normally record it.
+    output_paths = None
+    try:
+        if request.azure_vm_resource_id or request.servicenow_update:
+            evidence = sanitize_report(evidence)
+            validate_report(evidence)
+        if progress_callback is not None:
+            progress_callback("report_started", {})
+        output_paths = write_outputs(
+            evidence,
+            out_dir=request.out_dir,
+            md_max_lines=request.md_max_lines,
+        )
+        if progress_callback is not None:
+            progress_callback("report_completed", {"output_paths": output_paths})
+    except Exception as error:
+        if delivery_status is None and (output_paths is not None or not isinstance(error, OSError)):
+            raise
+        message = (
+            "Reports written. Completion callback failed."
+            if output_paths is not None
+            else "Report generation or publication failed."
+        )
+        if delivery_status is not None:
+            message += f" ServiceNow update {delivery_status}."
+            if delivery_status in ("updated", "uncertain"):
+                message += " Check the incident before retrying."
+        raise ReportOutputError(message) from None
     logger.info(
         "Incident pack complete json=%s markdown=%s",
         output_paths["json"],

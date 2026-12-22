@@ -33,6 +33,15 @@ DEFAULT_BUDGET = 60
 MAX_ROWS = 10000
 COMMANDS = tuple((name, command) for name, command, _ in _COMMANDS)
 
+# Keep one filter installed until the last session closes. Removing per-session
+# filters during another thread's logging dispatch can skip its transcript guard.
+_session_lock = threading.Lock()
+_session_workers = set()
+
+
+def _allow_unrelated_logs(_record):
+    return threading.get_ident() not in _session_workers
+
 
 class _CollectionError(Exception):
     """Only fixed, report-safe codes cross the transport boundary."""
@@ -128,10 +137,10 @@ def _session(host: str, deadline: float) -> Iterator[Any]:
     logger = logging.getLogger("netmiko")
     worker = threading.get_ident()
 
-    def other_threads(record):
-        return threading.get_ident() != worker
-
-    logger.addFilter(other_threads)
+    with _session_lock:
+        if not _session_workers:
+            logger.addFilter(_allow_unrelated_logs)
+        _session_workers.add(worker)
     session = None
     try:
         remaining = deadline - monotonic()
@@ -173,7 +182,10 @@ def _session(host: str, deadline: float) -> Iterator[Any]:
             if session is not None:
                 session.disconnect()
         finally:
-            logger.removeFilter(other_threads)
+            with _session_lock:
+                _session_workers.remove(worker)
+                if not _session_workers:
+                    logger.removeFilter(_allow_unrelated_logs)
 
 
 def _parse_section(name, parser, output):

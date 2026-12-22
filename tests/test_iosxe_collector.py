@@ -3,12 +3,16 @@ import logging
 import os
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 from pathlib import Path
+from time import monotonic
 from unittest import mock
 
 from incidentpack.collectors import iosxe
+from incidentpack.reporting.snapshot import validate_evidence
 
 HOST = "192.0.2.10"
 ENV = {"IOSXE_USERNAME": "test-user", "IOSXE_PASSWORD": "fake-password"}
@@ -84,6 +88,22 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(result["routes"]["items"], [])
         self.assertTrue(result["interfaces"]["items"])
         self.assertTrue(result["bgp"]["items"])
+
+    def test_duplicate_identities_fail_only_the_affected_command(self):
+        for index, section in ((0, "interfaces"), (2, "bgp")):
+            with self.subTest(section=section):
+                outputs = OUTPUTS.copy()
+                outputs[index] += "\n" + (
+                    outputs[index] if index == 0 else outputs[index].splitlines()[-1]
+                )
+                report = self.collect(outputs)
+                validate_evidence(report)
+                self.assertEqual(report["status"], "partial")
+                self.assertEqual(report[section]["error_type"], "parse_error")
+                self.assertFalse(report[section]["items"])
+                for name, _ in iosxe.COMMANDS:
+                    if name != section:
+                        self.assertTrue(report[name]["items"])
 
     def test_not_configured_is_an_observation(self):
         result = self.collect([*OUTPUTS[:2], (FIXTURES / "bgp/not_configured.txt").read_text()])
@@ -177,6 +197,38 @@ class DriverTests(unittest.TestCase):
 
     def tearDown(self):
         self.connect.assert_not_called()
+
+    def test_overlapping_sessions_keep_one_log_guard_until_last_disconnect(self):
+        logger = logging.getLogger("netmiko")
+        original = logger.filters.copy()
+        entered, release = threading.Event(), threading.Event()
+
+        def collect():
+            with iosxe._session(HOST, monotonic() + 15):
+                entered.set()
+                self.assertTrue(release.wait(5))
+                logger.debug("PRIVATE second session")
+
+        with (
+            mock.patch.object(self.driver, "establish_connection"),
+            mock.patch.object(self.driver, "session_preparation"),
+            self.assertLogs(logger, level="DEBUG") as captured,
+            ThreadPoolExecutor(1) as pool,
+        ):
+            try:
+                with iosxe._session(HOST, monotonic() + 15):
+                    guards = set(logger.filters) - set(original)
+                    second = pool.submit(collect)
+                    self.assertTrue(entered.wait(5))
+                    logger.debug("PRIVATE first session")
+                # The driver removes its own SecretsFilter on disconnect.
+                self.assertEqual(len(guards.intersection(logger.filters)), 1)
+                logger.debug("unrelated")
+            finally:
+                release.set()
+            second.result()
+        self.assertEqual(original, logger.filters)
+        self.assertEqual([r.getMessage() for r in captured.records], ["unrelated"])
 
     def test_authentication_and_host_key_failures_close_without_retry(self):
         from paramiko import (

@@ -12,7 +12,6 @@ from incidentpack.snapshot import incomplete
 def investigate(baseline, current):
     changes, warnings = compare(baseline, current)
     findings = detect(changes, baseline, current)
-    causes, impact = correlate(baseline, current, findings, warnings)
     partial = (
         incomplete(current)
         or incomplete(baseline)
@@ -22,6 +21,7 @@ def investigate(baseline, current):
         warnings.append("Mock capture skipped all SSH and NetBox reads.")
     if partial:
         warnings.append("Incomplete coverage. Unobserved changes cannot be ruled out.")
+    causes, impact = correlate(baseline, current, findings, warnings)
     severity = min((f["severity"] for f in findings), key=SEVERITY.index, default="info")
     return {
         "investigation_schema_version": 1,

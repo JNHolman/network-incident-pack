@@ -29,10 +29,14 @@ _MEDIA = re.compile(
 def parse_interfaces(text: str) -> list[dict[str, Any]]:
     """Counters are cumulative. Absent counters are unknown, never inferred zero."""
     rows = []
+    seen = set()
     current = None
     for line in text.splitlines():
         if match := _LINK.fullmatch(line):
             name, link, protocol = match.groups()
+            if name in seen:
+                raise ValueError("Duplicate interface")
+            seen.add(name)
             disabled = link.lower() == "administratively down"
             current = {
                 "name": name,
@@ -183,6 +187,7 @@ def parse_routes(text: str) -> list[dict[str, Any]]:
 def parse_bgp(text: str) -> list[dict[str, Any]]:
     """An integer State/PfxRcd, including zero, means Established."""
     rows = []
+    seen = set()
     header = False
     for line in text.splitlines():
         fields = line.split()
@@ -196,6 +201,9 @@ def parse_bgp(text: str) -> list[dict[str, Any]]:
         if len(fields) < 10 or not all(n.isdecimal() for n in fields[3:8]):
             raise ValueError("Incomplete BGP row")
         neighbor = str(IPv4Address(fields[0]))
+        if neighbor in seen:
+            raise ValueError("Duplicate BGP neighbor")
+        seen.add(neighbor)
         parts = fields[2].split(".")
         if len(parts) == 2 and all(p.isdecimal() and int(p) <= 65535 for p in parts):
             asn = int(parts[0]) * 65536 + int(parts[1])

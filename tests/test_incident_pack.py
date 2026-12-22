@@ -275,6 +275,87 @@ class IncidentPackTests(unittest.TestCase):
             max_workers=2,
         )
 
+    def test_invalid_output_prevents_append(self):
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch("incidentpack.application.ServiceNowClient") as client,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
+        ):
+            path = Path(out) / "file"
+            path.touch()
+            flags = ["--mock", "--target", "localhost", "--out-dir", str(path)]
+            self.assertEqual(incident_pack.main([*flags, "--servicenow-update", "INC123"]), 1)
+            client.assert_not_called()
+            self.assertIn("not attempted", errors.getvalue())
+
+    def test_nan_timeout_rejected_before_collection(self):
+        with (
+            tempfile.TemporaryDirectory() as out,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                incident_pack.main(
+                    ["--mock", "--target", "localhost", "--out-dir", out, "--tcp-timeout", "nan"]
+                )
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--tcp-timeout", errors.getvalue())
+            self.assertFalse(list(Path(out).iterdir()))
+
+    def test_publication_failure_reports_delivery_without_retry(self):
+        from incidentpack.integrations.servicenow import ServiceNowDeliveryUncertain
+
+        def reject_final_report(evidence):
+            if "servicenow" in evidence.get("integrations", {}):
+                raise incident_pack.ReportValidationError("PRIVATE")
+            incident_pack.validate_report(evidence)
+
+        writer = "incidentpack.reporting.writer"
+        failures = (
+            ("incidentpack.application.validate_report", reject_final_report),
+            (f"{writer}.build_markdown", RuntimeError("PRIVATE")),
+            (
+                f"{writer}._atomic_write_text",
+                UnicodeEncodeError("utf-8", "\ud800", 0, 1, "PRIVATE"),
+            ),
+            (f"{writer}.os.replace", OSError("PRIVATE")),
+        )
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch("incidentpack.application.ServiceNowSettings.from_env"),
+            mock.patch("incidentpack.application.ServiceNowClient") as client,
+        ):
+            append = client.return_value.add_work_notes
+            append.return_value.number = "INC123"
+            for status, failure in (
+                ("updated", None),
+                ("uncertain", ServiceNowDeliveryUncertain("timeout")),
+            ):
+                for target, effect in failures:
+                    with (
+                        self.subTest(status=status, target=target),
+                        mock.patch(target, side_effect=effect),
+                        contextlib.redirect_stderr(io.StringIO()) as errors,
+                    ):
+                        append.reset_mock()
+                        append.side_effect = failure
+                        rc = incident_pack.main(
+                            [
+                                "--mock",
+                                "--target",
+                                "localhost",
+                                "--out-dir",
+                                out,
+                                "--servicenow-update",
+                                "INC123",
+                            ]
+                        )
+                        self.assertEqual(rc, 1)
+                        append.assert_called_once()
+                        self.assertIn(f"ServiceNow update {status}.", errors.getvalue())
+                        self.assertIn("before retrying", errors.getvalue())
+                        self.assertNotIn("PRIVATE", errors.getvalue())
+                        self.assertFalse(list(Path(out).iterdir()))
+
     def test_main_can_update_servicenow_work_notes_explicitly(self):
         client = mock.Mock()
         client.add_work_notes.return_value = mock.Mock(number="INC0012345")

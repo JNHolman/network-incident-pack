@@ -64,6 +64,29 @@ class TopologyTests(unittest.TestCase):
                 self.assertEqual(states, {"edge": "partial", "core": "partial"})
                 self.assertEqual(links, [])
 
+    def test_reciprocal_ids_cannot_share_one_local_interface_name(self):
+        alias = {**interface(2, 2), "name": "GigabitEthernet1"}
+        edge = [self.match, page([self.start])]
+        core = [
+            page([{"id": 2}]),
+            page(
+                [
+                    interface(2, peer=interface(1)),
+                    {**alias, "link_peers_type": "dcim.interface", "link_peers": [interface(3)]},
+                ]
+            ),
+        ]
+        branch = [page([{"id": 3}]), page([interface(3, peer=alias)])]
+        targets = {"edge": 1, "core": 2, "branch": 3}
+        for order, replies in (
+            (targets, edge + core + branch),
+            (dict(reversed(targets.items())), branch + core + edge),
+        ):
+            self.http.request_json.side_effect = replies
+            states, links = self.client.topology(order)
+            self.assertEqual(states, dict.fromkeys(targets, "partial"))
+            self.assertEqual(links, [])
+
     def test_continuations_cannot_redirect_credentials_or_change_selection(self):
         for continuation in (
             "https://elsewhere.test/base/api/dcim/interfaces/?device_id=1&offset=1",

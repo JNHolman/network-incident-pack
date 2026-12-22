@@ -64,15 +64,7 @@ class NetBoxClient:
             raise NetBoxError("NetBox device name cannot be empty")
 
         try:
-            payload = self.http.request_json(
-                "GET",
-                f"{self.settings.url}/api/dcim/devices/",
-                headers={
-                    "Authorization": f"Token {self.settings.token}",
-                    "Accept": "application/json",
-                },
-                params={"name": device_name, "limit": 2},
-            )
+            payload = self._dcim("devices", name=device_name, limit=2)
         except ApiError as error:
             raise NetBoxError(f"NetBox lookup failed: {error}") from error
         if not isinstance(payload, dict):
@@ -84,17 +76,26 @@ class NetBoxClient:
             raise NetBoxError(f"Device '{device_name}' was not found in NetBox")
         if len(results) > 1:
             raise NetBoxError(f"Device lookup for '{device_name}' returned multiple matches")
+        count = payload.get("count")
+        if (
+            type(count) is not int
+            or count != 1
+            or "next" not in payload
+            or payload["next"] is not None
+        ):
+            raise NetBoxError("Incomplete NetBox device lookup")
 
         device = results[0]
         if not isinstance(device, dict):
             raise NetBoxError("NetBox device result must be a JSON object")
+        if device.get("name") != device_name:
+            raise NetBoxError("NetBox lookup did not confirm the requested device name")
 
         address, dns_name = self._primary_ip(device)
         site = self._named_object(device.get("site"))
         role = self._named_object(device.get("role") or device.get("device_role"))
-        actual_name = str(device.get("name") or device_name).strip()
         return NetBoxDevice(
-            name=actual_name,
+            name=device_name,
             address=address,
             dns_name=dns_name,
             site=site,
@@ -193,6 +194,18 @@ class NetBoxClient:
         links = {}
         partners = {}
         declared = set()
+        # IOS-XE records use names, so numeric reciprocity alone is insufficient.
+        bindings = {}
+        ambiguous = set()
+
+        def endpoint(row):
+            end = endpoint_record(row)
+            key = (end["device_id"], end["name"])
+            number = end["interface_id"]
+            if bindings.setdefault(key, number) != number:
+                ambiguous.add(key)
+            return end
+
         for name, device_id in targets.items():
             states[name] = "unmatched"
             if device_id is None:
@@ -218,7 +231,7 @@ class NetBoxClient:
                     continue
                 states[name] = "partial"
                 for row in self._interfaces(device_id):
-                    local = endpoint_record(row)
+                    local = endpoint(row)
                     peers = row["link_peers"]
                     if not isinstance(peers, list):
                         raise NetBoxError("Invalid peers")
@@ -228,7 +241,7 @@ class NetBoxClient:
                         continue
                     if row["link_peers_type"] != "dcim.interface" or len(peers) != 1:
                         raise NetBoxError("Unsupported cable termination")
-                    remote = endpoint_record(peers[0])
+                    remote = endpoint(peers[0])
                     pair = sorted([local, remote], key=lambda end: end["interface_id"])
                     key = tuple(end["interface_id"] for end in pair)
                     if key[0] == key[1] or any(partners.get(i, key) != key for i in key):
@@ -244,13 +257,19 @@ class NetBoxClient:
                 continue
         # Check reciprocity after all pages, independent of selection order.
         selected = {device_id: name for name, device_id in targets.items()}
+        for device_id, _ in ambiguous:
+            name = selected.get(device_id)
+            if states.get(name) == "complete":
+                states[name] = "partial"
         confirmed = []
         for key in sorted(links):
             pair = links[key]
-            if all(end["device_id"] in selected for end in pair) and not declared.issuperset(key):
+            internal = all(end["device_id"] in selected for end in pair)
+            conflict = any((end["device_id"], end["name"]) in ambiguous for end in pair)
+            if conflict or (internal and not declared.issuperset(key)):
                 for end in pair:
-                    name = selected[end["device_id"]]
-                    if states[name] == "complete":
+                    name = selected.get(end["device_id"])
+                    if states.get(name) == "complete":
                         states[name] = "partial"
                 continue
             confirmed.append(pair)
