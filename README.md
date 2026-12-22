@@ -241,8 +241,8 @@ GitHub Actions validates six installation configurations across Python 3.10, 3.1
 
 | Installation profile | v4.0.1 regression results |
 |---|---|
-| Cisco-enabled | 308 passing tests per configuration |
-| Base | 302 passing tests and six expected skips per configuration |
+| Cisco-enabled | 310 passing tests per configuration |
+| Base | 304 passing tests and six expected skips per configuration |
 
 Additional checks cover installed CLI behavior, mock-mode isolation, live loopback diagnostics, Ruff, CodeQL, pull request dependency review and release archive verification against tracked Git contents.
 

@@ -16,6 +16,6 @@ Remove duplicate keys from JSON and YAML inventories. The host-side NetBox looku
 
 ## Validation
 
-The maintenance suite covers Python 3.10, 3.11 and 3.12. Each Cisco-enabled environment passed 308 tests. Each base environment passed 302 tests and skipped six that require Netmiko.
+The maintenance suite covers Python 3.10, 3.11 and 3.12. Each Cisco-enabled environment passed 310 tests. Each base environment passed 304 tests and skipped six that require Netmiko.
 
 Offline replay reproduced the JSON content, Markdown and exit codes of 18 recorded IOS-XE investigations and six NetBox comparisons. The [original v4.0.0 evidence and lab limitations](RELEASE-4.0.0.md#limits-of-the-evidence) still apply. This update used recorded evidence and simulated integrations. Simultaneous live SSH and NetBox collection, physical carrier loss, repeatable counter growth and explicit AAA denial remain unverified in the lab.
