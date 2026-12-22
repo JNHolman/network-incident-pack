@@ -40,6 +40,76 @@ def _device_summary(device: Dict[str, Any]) -> List[str]:
     return [*lines, ""]
 
 
+def _cloud_summary(cloud: Dict[str, Any]) -> List[str]:
+    if not cloud:
+        return []
+    lines = ["## Cloud Context", f"- Provider: `{cloud.get('provider', '')}`",
+             f"- Resource: `{cloud.get('name', '')}`"]
+    for key, label in (("resource_group", "Resource Group"), ("location", "Region"),
+                       ("vm_size", "VM Size"), ("power_state", "Power State")):
+        if cloud.get(key):
+            lines.append(f"- {label}: `{cloud[key]}`")
+    for nic in (cloud.get("network", {}) or {}).get("nics", []):
+        if not isinstance(nic, dict):
+            continue
+        details = [
+            f"{label}=" + ",".join(nic[key])
+            for key, label in (("private_ips", "private"), ("public_ips", "public"),
+                               ("virtual_networks", "vnet"), ("subnets", "subnet"))
+            if nic.get(key)
+        ]
+        if nic.get("network_security_group"):
+            details.append("nsg=" + str(nic.get("network_security_group")))
+        lines.append(
+            f"- NIC `{nic.get('name', '')}`"
+            + (f": {', '.join(details)}" if details else "")
+        )
+    return [*lines, ""]
+
+
+def _probe_summary(label: str, probe: Dict[str, Any], details: List[str]) -> List[str]:
+    suffix = f" ({', '.join(details)})" if details else ""
+    lines = [f"- {label}: **{probe.get('status', 'unknown').upper()}**{suffix}"]
+    if probe.get("parse_error"):
+        lines.append(f"  - Parse note: `{probe['parse_error']}`")
+    return lines
+
+
+def _raw_outputs(cmds: List[Dict[str, Any]], md_max_lines: int) -> List[str]:
+    lines = ["## Raw Command Outputs"]
+    for command_result in cmds:
+        lines.append(f"### `{command_result.get('cmd')}`")
+        lines.append("")
+        lines.append("```text")
+
+        stdout = (command_result.get("stdout") or "").strip()
+        stderr = (command_result.get("stderr") or "").strip()
+
+        combined = ""
+        if stdout:
+            combined += stdout
+        if stderr:
+            combined += ("\n\n" if combined else "") + "[stderr]\n" + stderr
+        combined = combined.strip()
+
+        if combined:
+            out_lines = combined.splitlines()
+            if len(out_lines) > md_max_lines:
+                lines.extend(out_lines[:md_max_lines])
+                lines.append(
+                    f"... (truncated; full output preserved in JSON) [{len(out_lines)} lines total]"
+                )
+            else:
+                lines.append(combined)
+        else:
+            lines.append("(no output)")
+
+        lines.append("```")
+        lines.append("")
+
+    return lines
+
+
 def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_LINES) -> str:
     """Convert evidence dict to Markdown format (ServiceNow-ready)."""
     meta = evidence["meta"]
@@ -67,47 +137,20 @@ def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_
     lines.append(f"- Host: `{meta.get('host')}`")
     lines.append(f"- OS: `{meta.get('os')}`")
     lines.append(f"- Target: `{meta.get('target')}`")
-    if meta.get("dns_name"):
-        lines.append(f"- DNS Name: `{meta.get('dns_name')}`")
-    if meta.get("ports"):
-        lines.append(f"- Ports: `{', '.join(map(str, meta.get('ports', [])))}`")
-    if meta.get("mode"):
-        lines.append(f"- Mode: `{meta.get('mode')}`")
-    if meta.get("scenario"):
-        lines.append(f"- Mock Scenario: `{meta.get('scenario')}`")
+    for key, label in (("dns_name", "DNS Name"), ("ports", "Ports"),
+                       ("mode", "Mode"), ("scenario", "Mock Scenario")):
+        value = meta.get(key)
+        if value:
+            if key == "ports":
+                value = ", ".join(map(str, value))
+            lines.append(f"- {label}: `{value}`")
     for key, label in (("device", "Inventory Device"), ("site", "Site"),
                        ("role", "Role"), ("source", "Inventory Source")):
         if inventory and inventory.get(key):
             lines.append(f"- {label}: `{inventory[key]}`")
     lines.append("")
 
-    if cloud:
-        lines.append("## Cloud Context")
-        lines.append(f"- Provider: `{cloud.get('provider', '')}`")
-        lines.append(f"- Resource: `{cloud.get('name', '')}`")
-        for key, label in (("resource_group", "Resource Group"), ("location", "Region"),
-                           ("vm_size", "VM Size"), ("power_state", "Power State")):
-            if cloud.get(key):
-                lines.append(f"- {label}: `{cloud[key]}`")
-        for nic in (cloud.get("network", {}) or {}).get("nics", []):
-            if not isinstance(nic, dict):
-                continue
-            details = []
-            if nic.get("private_ips"):
-                details.append("private=" + ",".join(nic.get("private_ips", [])))
-            if nic.get("public_ips"):
-                details.append("public=" + ",".join(nic.get("public_ips", [])))
-            if nic.get("virtual_networks"):
-                details.append("vnet=" + ",".join(nic.get("virtual_networks", [])))
-            if nic.get("subnets"):
-                details.append("subnet=" + ",".join(nic.get("subnets", [])))
-            if nic.get("network_security_group"):
-                details.append("nsg=" + str(nic.get("network_security_group")))
-            lines.append(
-                f"- NIC `{nic.get('name', '')}`"
-                + (f": {', '.join(details)}" if details else "")
-            )
-        lines.append("")
+    lines.extend(_cloud_summary(cloud))
 
     if health:
         lines.append("## Health Summary")
@@ -151,7 +194,6 @@ def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_
             answers = ", ".join(dns.get("answers", [])) or "none"
             lines.append(f"- DNS: ✅ `{dns.get('name')}` -> {answers}")
     if ping:
-        status = ping.get("status", "unknown")
         received = ping.get("packets_received")
         sent = ping.get("packets_sent")
         loss = ping.get("packet_loss_percent")
@@ -163,12 +205,8 @@ def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_
             details.append(f"loss {loss:g}%")
         if avg_ms is not None:
             details.append(f"avg {avg_ms:g} ms")
-        suffix = f" ({', '.join(details)})" if details else ""
-        lines.append(f"- Ping: **{status.upper()}**{suffix}")
-        if ping.get("parse_error"):
-            lines.append(f"  - Parse note: `{ping.get('parse_error')}`")
+        lines.extend(_probe_summary("Ping", ping, details))
     if traceroute:
-        status = traceroute.get("status", "unknown")
         hop_count = traceroute.get("hop_count", 0)
         timeout_hops = traceroute.get("timeout_hops", 0)
         target_reached = traceroute.get("target_reached")
@@ -181,10 +219,7 @@ def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_
             details.append("target reached")
         elif target_reached is False:
             details.append("target not reached")
-        suffix = f" ({', '.join(details)})" if details else ""
-        lines.append(f"- Traceroute: **{status.upper()}**{suffix}")
-        if traceroute.get("parse_error"):
-            lines.append(f"  - Parse note: `{traceroute.get('parse_error')}`")
+        lines.extend(_probe_summary("Traceroute", traceroute, details))
     if interfaces:
         lines.append(
             f"- Interfaces: **{str(interfaces.get('status', 'unknown')).upper()}** "
@@ -230,35 +265,6 @@ def build_markdown(evidence: Dict[str, Any], md_max_lines: int = DEFAULT_MD_MAX_
                     lines.append(f"  - Error: `{integration['error']}`")
         lines.append("")
 
-    lines.append("## Raw Command Outputs")
-    for command_result in cmds:
-        lines.append(f"### `{command_result.get('cmd')}`")
-        lines.append("")
-        lines.append("```text")
-
-        stdout = (command_result.get("stdout") or "").strip()
-        stderr = (command_result.get("stderr") or "").strip()
-
-        combined = ""
-        if stdout:
-            combined += stdout
-        if stderr:
-            combined += ("\n\n" if combined else "") + "[stderr]\n" + stderr
-        combined = combined.strip()
-
-        if combined:
-            out_lines = combined.splitlines()
-            if len(out_lines) > md_max_lines:
-                lines.extend(out_lines[:md_max_lines])
-                lines.append(
-                    f"... (truncated; full output preserved in JSON) [{len(out_lines)} lines total]"
-                )
-            else:
-                lines.append(combined)
-        else:
-            lines.append("(no output)")
-
-        lines.append("```")
-        lines.append("")
+    lines.extend(_raw_outputs(cmds, md_max_lines))
 
     return "\n".join(lines).rstrip() + "\n"
